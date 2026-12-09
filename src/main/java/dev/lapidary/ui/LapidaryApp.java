@@ -1,0 +1,425 @@
+package dev.lapidary.ui;
+
+import dev.lapidary.ai.Difficulty;
+import dev.lapidary.audio.AudioEngine;
+import dev.lapidary.audio.MusicTheme;
+import dev.lapidary.audio.SoundEffect;
+import dev.lapidary.profile.SaveSlot;
+import dev.lapidary.profile.Settings;
+import dev.lapidary.profile.SettingsStore;
+import dev.lapidary.profile.Statistics;
+import dev.lapidary.profile.StatisticsStore;
+import dev.lapidary.session.AutoSaver;
+import dev.lapidary.session.GameMode;
+import dev.lapidary.session.GameSession;
+import dev.lapidary.session.LocalSession;
+import dev.lapidary.session.Ruleset;
+import dev.lapidary.session.Rulesets;
+import dev.lapidary.session.SavedGame;
+import dev.lapidary.session.Seat;
+import dev.lapidary.session.SeatKind;
+import dev.lapidary.session.SessionListener;
+import javafx.application.Application;
+import javafx.application.Platform;
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.ReadOnlyObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
+import javafx.event.ActionEvent;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBase;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.TextInputControl;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyCodeCombination;
+import javafx.scene.input.KeyCombination;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.layout.StackPane;
+import javafx.stage.Stage;
+
+import java.security.SecureRandom;
+import java.time.Duration;
+import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.UnaryOperator;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+import java.util.prefs.Preferences;
+import java.util.stream.IntStream;
+
+/** The application: owns the window, the settings and the sound, and switches between screens. */
+public final class LapidaryApp extends Application {
+
+    private static final Logger LOG = Logger.getLogger(LapidaryApp.class.getName());
+
+    /** Toggles full screen: F11, or Control-Command-F as is usual on macOS. */
+    static final KeyCombination FULL_SCREEN_KEY = isMac()
+            ? new KeyCodeCombination(KeyCode.F, KeyCombination.CONTROL_DOWN, KeyCombination.META_DOWN)
+            : new KeyCodeCombination(KeyCode.F11);
+
+    private static final String PREF_NAME = "playerName";
+    private static final String PREF_HOST = "lastHost";
+    private static final String PREF_MODE = "lastMode";
+
+    private final Preferences preferences = Preferences.userNodeForPackage(LapidaryApp.class);
+    private final SettingsStore settingsStore = SettingsStore.standard();
+    private final StatisticsStore statisticsStore = StatisticsStore.standard();
+    private final SaveSlot saveSlot = SaveSlot.standard();
+    private final ObjectProperty<Settings> settings = new SimpleObjectProperty<>(Settings.DEFAULTS);
+    private AudioEngine audio = AudioEngine.silent();
+    private Stage stage;
+    private Scene scene;
+    /** The game this computer runs, whose computer players follow the pace setting. */
+    private LocalSession<?, ?> runningLocal;
+    /** Releases whatever the current screen holds open (a session, server or connection). */
+    private Runnable cleanup = () -> { };
+
+    @Override
+    public void start(Stage primaryStage) {
+        this.stage = primaryStage;
+        settings.set(settingsStore.load());
+        audio = AudioEngine.start();
+        applyAudio(settings.get());
+
+        scene = new Scene(new StackPane(), 1440, 900);
+        scene.getStylesheets().add(Objects.requireNonNull(
+                LapidaryApp.class.getResource("lapidary.css"), "lapidary.css missing").toExternalForm());
+        // Every button press gets a soft click, wherever it is.
+        scene.addEventFilter(ActionEvent.ACTION, e -> {
+            if (e.getTarget() instanceof ButtonBase) {
+                sound(SoundEffect.CLICK);
+            }
+        });
+        scene.addEventHandler(KeyEvent.KEY_PRESSED, this::shortcut);
+
+        stage.setTitle("Lapidary");
+        stage.getIcons().setAll(AppIcon.images());
+        stage.setMinWidth(940);
+        stage.setMinHeight(620);
+        stage.setScene(scene);
+        stage.setFullScreenExitKeyCombination(FULL_SCREEN_KEY);
+        stage.setFullScreenExitHint("Press " + FULL_SCREEN_KEY.getDisplayText() + " to leave full screen.");
+        stage.fullScreenProperty().addListener((obs, was, now) -> {
+            if (now != settings.get().fullScreen()) {
+                updateSettings(s -> s.withFullScreen(now));
+            }
+        });
+        settings.addListener((obs, old, now) -> applySettings(now));
+        showMenu();
+        stage.show();
+        stage.setFullScreen(settings.get().fullScreen());
+    }
+
+    @Override
+    public void stop() {
+        runCleanup();
+        audio.close();
+        Platform.exit();
+    }
+
+    Stage stage() {
+        return stage;
+    }
+
+    // ------------------------------------------------------------------ settings, sound, statistics
+
+    Settings settings() {
+        return settings.get();
+    }
+
+    ReadOnlyObjectProperty<Settings> settingsProperty() {
+        return settings;
+    }
+
+    /** Changes the settings; they take effect at once and are remembered. */
+    void updateSettings(UnaryOperator<Settings> change) {
+        settings.set(change.apply(settings.get()));
+    }
+
+    AudioEngine audio() {
+        return audio;
+    }
+
+    void sound(SoundEffect effect) {
+        audio.play(effect);
+    }
+
+    void sound(SoundEffect effect, double delaySeconds) {
+        audio.play(effect, delaySeconds);
+    }
+
+    Statistics statistics() {
+        return statisticsStore.load();
+    }
+
+    void resetStatistics() {
+        statisticsStore.reset();
+    }
+
+    private void applySettings(Settings now) {
+        settingsStore.save(now);
+        applyAudio(now);
+        if (stage.isFullScreen() != now.fullScreen()) {
+            stage.setFullScreen(now.fullScreen());
+        }
+        if (runningLocal != null) {
+            runningLocal.setAiDelay(now.computerPace().delay());
+        }
+    }
+
+    private void applyAudio(Settings s) {
+        audio.setVolumes(s.masterVolume(), s.musicVolume(), s.effectsVolume(), s.muted());
+    }
+
+    private void shortcut(KeyEvent e) {
+        if (FULL_SCREEN_KEY.match(e)) {
+            updateSettings(s -> s.withFullScreen(!s.fullScreen()));
+            e.consume();
+        } else if (e.getCode() == KeyCode.M && !e.isShortcutDown() && !e.isAltDown()
+                && !(scene.getFocusOwner() instanceof TextInputControl)) {
+            updateSettings(s -> s.withMuted(!s.muted()));
+            e.consume();
+        }
+    }
+
+    // ------------------------------------------------------------------ preferences
+
+    String playerName() {
+        return preferences.get(PREF_NAME, System.getProperty("user.name", "Player"));
+    }
+
+    void setPlayerName(String name) {
+        if (!name.isBlank()) {
+            preferences.put(PREF_NAME, name.strip());
+        }
+    }
+
+    String lastHost() {
+        return preferences.get(PREF_HOST, "");
+    }
+
+    void setLastHost(String host) {
+        preferences.put(PREF_HOST, host);
+    }
+
+    /** The game chosen last time, so the setup screens start from it. */
+    GameMode lastMode() {
+        try {
+            return GameMode.decode(preferences.get(PREF_MODE, GameMode.CLASSIC.encode()));
+        } catch (IllegalArgumentException e) {
+            return GameMode.CLASSIC;
+        }
+    }
+
+    void setLastMode(GameMode mode) {
+        preferences.put(PREF_MODE, mode.encode());
+    }
+
+    // ------------------------------------------------------------------ screens
+
+    void showMenu() {
+        runCleanup();
+        setContent(new MenuView(this).view(), MusicTheme.MENU);
+    }
+
+    void showLocalSetup() {
+        runCleanup();
+        setContent(new LocalSetupView(this).view(), MusicTheme.MENU);
+    }
+
+    void showHostLobby() {
+        runCleanup();
+        HostLobbyView lobby = new HostLobbyView(this);
+        setContent(lobby.view(), MusicTheme.MENU);
+    }
+
+    void showJoin() {
+        runCleanup();
+        setContent(new JoinView(this).view(), MusicTheme.MENU);
+    }
+
+    void showSettings() {
+        SettingsDialog.show(this);
+    }
+
+    void showStatistics() {
+        StatisticsDialog.show(this);
+    }
+
+    /** Lets the current screen register what must be released when it goes away. */
+    void setCleanup(Runnable action) {
+        cleanup = Objects.requireNonNull(action);
+    }
+
+    // ------------------------------------------------------------------ games on this computer
+
+    /** The unfinished game that can be resumed, if any. */
+    Optional<SavedGame> savedGame() {
+        return saveSlot.load();
+    }
+
+    /**
+     * Starts an offline game: hot-seat people and computer players on this machine. An unfinished
+     * game is replaced, after asking.
+     */
+    void startLocalGame(GameMode mode, List<Seat> seats) {
+        if (saveSlot.exists() && !confirm("Start a new game",
+                "Starting a new game replaces your unfinished game. Start anyway?")) {
+            return;
+        }
+        runCleanup();
+        LocalSession<?, ?> session = new LocalSession<>(Rulesets.of(mode), seats, new SecureRandom().nextLong(),
+                settings.get().computerPace().delay());
+        launchLocal(session, () -> startLocalGame(mode, seats));
+    }
+
+    /** Continues the saved game; a save that no longer replays is removed. */
+    void resumeSavedGame() {
+        Optional<SavedGame> saved = saveSlot.load();
+        if (saved.isEmpty()) {
+            showMenu();
+            return;
+        }
+        LocalSession<?, ?> session;
+        try {
+            session = saved.get().restore(settings.get().computerPace().delay());
+        } catch (IllegalArgumentException e) {
+            LOG.log(Level.WARNING, "Could not restore the saved game", e);
+            saveSlot.clear();
+            Alert alert = new Alert(Alert.AlertType.ERROR,
+                    "Your unfinished game could not be restored, so it has been removed.", ButtonType.OK);
+            alert.initOwner(stage);
+            alert.setHeaderText("Cannot resume");
+            alert.showAndWait();
+            showMenu();
+            return;
+        }
+        runCleanup();
+        GameMode mode = saved.get().mode();
+        List<Seat> seats = saved.get().seats();
+        launchLocal(session, () -> startLocalGame(mode, seats));
+    }
+
+    /** Shows a local game, keeps it saved after every move and starts it. */
+    private void launchLocal(LocalSession<?, ?> session, GameView.Rematch rematch) {
+        FxSessionBridge<?, ?> bridge = bridge(session);
+        AutoSaver<?, ?> saver = AutoSaver.attach(session, saveSlot);
+        showGame(bridge, () -> {
+            session.close();
+            saver.close();
+        }, rematch);
+        session.start();
+    }
+
+    /**
+     * Subscribes to a session of any game; call it before the session can play a move, so the
+     * screen misses nothing.
+     */
+    static FxSessionBridge<?, ?> bridge(GameSession<?, ?> session) {
+        return switch (session.ruleset().mode().family()) {
+            case CLASSIC -> new FxSessionBridge<>(Rulesets.classic(session));
+            case DUEL -> new FxSessionBridge<>(Rulesets.duel(session));
+        };
+    }
+
+    /** Shows a running game. The bridge must already be subscribed to the session. */
+    void showGame(FxSessionBridge<?, ?> bridge, Runnable release, GameView.Rematch rematch) {
+        GameSession<?, ?> session = bridge.session();
+        SessionListener<?, ?> recorder = recordResults(session);
+        runningLocal = session instanceof LocalSession<?, ?> local ? local : null;
+        Runnable stopRecording = () -> removeListener(session, recorder);
+        Runnable onLeave = () -> {
+            cleanup = () -> { };
+            runningLocal = null;
+            stopRecording.run();
+            release.run();
+        };
+        Parent view = switch (session.ruleset().mode().family()) {
+            case CLASSIC -> new GameView(this, cast(bridge), onLeave, rematch).view();
+            case DUEL -> new DuelView(this, cast(bridge), onLeave, rematch).view();
+        };
+        stage.setTitle(session.ruleset().mode().describe());
+        cleanup = () -> {
+            runningLocal = null;
+            stopRecording.run();
+            bridge.detach();
+            release.run();
+            session.close();
+            stage.setTitle("Lapidary");
+        };
+        setContent(view, session.ruleset().mode().family() == GameMode.Family.DUEL ? MusicTheme.DUEL : MusicTheme.TABLE);
+    }
+
+    /**
+     * Adds a finished game to the statistics when exactly one person plays at this computer, so
+     * hot-seat games between friends stay out of anyone's record.
+     */
+    private <S, M> SessionListener<S, M> recordResults(GameSession<S, M> session) {
+        SessionListener<S, M> recorder = new SessionListener<>() {
+            @Override
+            public void turnPlayed(S before, M move, S after, List<String> log) {
+                Ruleset<S, M> rules = session.ruleset();
+                if (rules.isGameOver(before) || !rules.isGameOver(after)) {
+                    return;
+                }
+                List<Seat> seats = session.seats();
+                List<Integer> people = IntStream.range(0, seats.size())
+                        .filter(i -> seats.get(i).kind() == SeatKind.LOCAL_HUMAN).boxed().toList();
+                if (people.size() == 1) {
+                    int seat = people.getFirst();
+                    statisticsStore.record(rules.mode().family(), rules.winners(after).contains(seat),
+                            rules.points(after, seat), rules.length(after));
+                }
+            }
+        };
+        session.addListener(recorder);
+        return recorder;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <S, M> void removeListener(GameSession<S, M> session, SessionListener<?, ?> listener) {
+        session.removeListener((SessionListener<S, M>) listener);
+    }
+
+    /** The bridge of a game whose family was checked by the caller. */
+    @SuppressWarnings("unchecked")
+    private static <S, M> FxSessionBridge<S, M> cast(FxSessionBridge<?, ?> bridge) {
+        return (FxSessionBridge<S, M>) bridge;
+    }
+
+    static String aiName(int seat, Difficulty difficulty) {
+        String[] names = {"Agate", "Beryl", "Citrine", "Jasper"};
+        return names[seat % names.length] + " (" + difficulty.label() + " AI)";
+    }
+
+    /** Asks a yes-or-no question over the window. */
+    boolean confirm(String header, String question) {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION, question, ButtonType.YES, ButtonType.NO);
+        alert.initOwner(stage);
+        alert.setHeaderText(header);
+        return alert.showAndWait().filter(b -> b == ButtonType.YES).isPresent();
+    }
+
+    /** How long computer players pause, per the settings. */
+    Duration computerDelay() {
+        return settings.get().computerPace().delay();
+    }
+
+    private void setContent(Parent parent, MusicTheme music) {
+        scene.setRoot(parent);
+        audio.playMusic(music);
+    }
+
+    private void runCleanup() {
+        Runnable action = cleanup;
+        cleanup = () -> { };
+        action.run();
+    }
+
+    private static boolean isMac() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("mac");
+    }
+}

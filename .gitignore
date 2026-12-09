@@ -1,0 +1,22 @@
+# Build output
+.gradle/
+.kotlin/
+build/
+out/
+bin/
+
+# IDEs and editors
+.idea/
+*.iml
+.vscode/
+.settings/
+.project
+.classpath
+*.swp
+
+# Operating systems
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

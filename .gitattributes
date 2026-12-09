@@ -1,0 +1,13 @@
+# Normalise text files to LF in the repository and check them out natively,
+# except the scripts each platform needs in its own form.
+* text=auto
+*.sh text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+*.jar binary
+*.png binary
+*.ico binary
+*.icns binary
+*.wav binary
