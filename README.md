@@ -1,7 +1,10 @@
 # Lapidary
 
+[![CI](https://github.com/AbediSadegh/Lapidary/actions/workflows/ci.yml/badge.svg)](https://github.com/AbediSadegh/Lapidary/actions/workflows/ci.yml)
+
 A gem-trading, engine-building card game written in Java 27 with JavaFX. Play against computer
-opponents, hot-seat on one screen, or over your local network.
+opponents, hot-seat on one screen, over your local network, or online through a Lapidary server
+(Spring Boot 4.2).
 
 Two games are included, each with its expansions:
 
@@ -23,9 +26,18 @@ expansion box, and everything in the duel and the Counterfeiters.
 - JDK 27 (for example `sdk install java 27.0.0.0+35-tem` with SDKMAN)
 - Gradle 9.9 (the included `./gradlew` wrapper downloads it if needed; use `gradlew.bat` on Windows)
 
-JavaFX is fetched from Maven Central by the build for your operating system. Music and sound use
+JavaFX, Spring Boot and Jackson are fetched from Maven Central by the build; JavaFX for your
+operating system. Library versions live in `gradle/libs.versions.toml`. Music and sound use
 the Java sound API, so they work on every platform with no extra libraries; on a machine without a
 sound device the game simply stays silent.
+
+## Project layout
+
+| Module | What it is |
+|---|---|
+| `engine` | The game without a user interface: rules, computer players, sessions, the network protocol, and the client for online servers. Depends only on Jackson. |
+| `app` | The JavaFX desktop game. |
+| `server` | The Spring Boot online server. |
 
 ## Run
 
@@ -34,7 +46,7 @@ sound device the game simply stays silent.
 ```
 
 Or build a standalone distribution with start scripts for Unix and Windows in
-`build/install/lapidary/bin`:
+`app/build/install/lapidary/bin`:
 
 ```bash
 ./gradlew installDist
@@ -56,18 +68,101 @@ nothing installed. It packages for the system it runs on, so run it on each plat
 ./gradlew jpackage
 ```
 
-That makes `build/jpackage/Lapidary`, a ready-to-run folder. For an installer, add
+That makes `app/build/jpackage/Lapidary`, a ready-to-run folder. For an installer, add
 `-PinstallerType=` with `msi` or `exe` on Windows (needs the WiX toolset), `dmg` or `pkg` on
 macOS, and `deb` or `rpm` on Linux.
 
-The icon is drawn in code (`AppIcon`); `./gradlew icons` regenerates `src/packaging/lapidary.png`,
+The icon is drawn in code (`AppIcon`); `./gradlew icons` regenerates `app/src/packaging/lapidary.png`,
 `.ico` and `.icns` after a change.
+
+## Online server
+
+The server hosts games for players anywhere. It runs the same rules engine as the game: it checks
+every move, plays the computer seats and relays each move to the players.
+
+```bash
+./gradlew :server:bootRun
+```
+
+Or build one runnable jar and start it on any machine with Java 27:
+
+```bash
+./gradlew :server:bootJar
+```
+
+```bash
+java -jar server/build/libs/lapidary-server.jar
+```
+
+Or run it in a container: each release publishes an image for x64 and ARM64 servers.
+
+```bash
+docker run -p 8080:8080 ghcr.io/abedisadegh/lapidary-server:latest
+```
+
+`docker build -t lapidary-server .` builds the image from this repository.
+
+It listens on port 8080; players connect with *Play online* in the game and the server's address,
+such as `games.example.com` (port 8080 is assumed) or `https://games.example.com` behind an HTTPS
+proxy. Behind a proxy, also set `server.forward-headers-strategy=native` so the per-client game
+limit counts players' addresses rather than the proxy's. Opening the address in a browser shows the server's status and open games.
+
+Settings go in `server/src/main/resources/application.properties`, on the command line
+(`--lapidary.max-games=50`) or in environment variables (`LAPIDARY_MAX_GAMES=50`):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `server.port` | 8080 | Port to listen on |
+| `lapidary.name` | Lapidary server | Name shown to players |
+| `lapidary.max-games` | 200 | Games held at once; creating more is refused until some end |
+| `lapidary.max-games-per-client` | 10 | Games one address may have open at once, so no one client can fill the server |
+| `lapidary.computer-delay` | 700ms | Pause before a computer player moves |
+| `lapidary.computer-threads` | 0 | Threads for computer players; 0 means one per processor |
+| `lapidary.join-timeout` | 2m | A new game nobody joins is removed after this |
+| `lapidary.idle-timeout` | 30m | A game, or a lobby still waiting for players, with no move or message for this long is ended |
+| `lapidary.finished-timeout` | 10m | A finished game stays open this long |
+| `lapidary.ping-interval` | 30s | Connections are checked this often (keeps proxies from closing them) |
+
+The HTTP API, used by the game and open to other tools (errors are RFC 9457 problem details):
+
+| Request | Answer |
+|---|---|
+| `GET /api/info` | The server's name, version, protocol, games and players |
+| `GET /api/games` | Public games, those waiting for players first |
+| `GET /api/games/{code}` | One game, listed or not |
+| `POST /api/games` | Creates a game, for example `{"host":"Ada","mode":"CLASSIC:CITIES","seats":[{"computer":false},{"computer":true,"difficulty":"HARD"}],"listed":true}` |
+| `GET /actuator/health` | Health check for load balancers and container platforms |
+
+Games are played over a WebSocket at `/play/{code}`, one protocol line per text message: the same
+protocol as LAN games.
 
 ## Test
 
 ```bash
 ./gradlew test
 ```
+
+## Continuous integration and releases
+
+GitHub Actions builds and tests every pull request and every commit to `main` on Linux, Windows
+and macOS, and checks that the server image builds and answers (`.github/workflows/ci.yml`).
+Dependabot proposes library, action and base image updates weekly.
+
+To release, set the new version in `build.gradle.kts`, merge it, then tag that commit:
+
+```bash
+git tag v1.3.0
+```
+
+```bash
+git push origin v1.3.0
+```
+
+The tag must match the version. `.github/workflows/release.yml` then tests everything again and
+publishes a GitHub release with the game for Windows (MSI installer and zip), macOS on Apple
+silicon (DMG and zip) and Linux on x64 and ARM64 (DEB and tar.gz), each with its own Java runtime,
+plus the server jar and checksums; and it pushes the server image to the GitHub Container Registry.
+A pull request that changes how releases are built runs the same jobs without publishing.
 
 ## Playing
 
@@ -78,6 +173,10 @@ The icon is drawn in code (`AppIcon`); `./gradlew icons` regenerates `src/packag
   the address shown, and press *Start* once everyone has joined. Joining players see the game chosen. Uses TCP port 47810 (another free port if it
   is taken) and UDP port 47811 for discovery; allow them through your firewall.
 - **Join a LAN game**: *Search the network* lists hosted games, or type the host's address.
+- **Play online**: enter a server's address to see its public games. Join one, join a friend's
+  private game with its six-letter code, or create one: choose the game, and for each seat a person
+  online or a computer player, and whether it is listed publicly. A game starts as soon as every
+  seat for a person is taken. If someone leaves mid-game, a computer player takes over their seat.
 - **Resume your game**: games on this computer are saved after every move. Leave one, or close
   the program, and the menu offers to resume it exactly where it was. Starting a new game asks
   before replacing it; finished games are removed.
@@ -155,11 +254,13 @@ Start Java with `-Dlapidary.home=<folder>` to keep it elsewhere, for example on 
 | `duel` | The duel and the Counterfeiters: immutable `DuelState`, `DuelRules` applying one move at a time (a turn is several moves), and `DuelAi`, which plans by rolling out its turn. |
 | `ai` | Classic computer players: a position evaluator plus greedy (Easy/Normal) or look-ahead (Hard) search. Computer players never look at hidden cards. |
 | `session` | `Ruleset<S, M>` describes a game; `GameSession` and `LocalSession` (the authoritative game, offline and LAN host) work with any ruleset. `GameMode` names the game and its modules. `SavedGame` stores a game as its deal and moves, and `AutoSaver` keeps it current. |
-| `net` | Line-based TCP protocol, host server, client mirror session and UDP discovery. |
+| `net` | The line-based protocol over TCP (LAN) or WebSocket (online), the LAN host, the client mirror session and UDP discovery. |
+| `online` | The online server's API types, server addresses, and `OnlineClient`, which finds, creates and joins games. |
 | `audio` | Synthesized sound: instruments, sound effects, music composed while it plays (`MusicGenerator`), a mixer with volume glides, crossfades and a limiter (`MixBus`), and `AudioEngine`, which plays it all on its own thread through `javax.sound`. |
 | `profile` | Settings, statistics and the saved game, stored where each platform expects. |
+| `server` | `GameRegistry` holds every game; each `GameRoom` runs one, from its lobby to its end; `GameController` is the HTTP API and `PlayHandler` the WebSocket endpoint. |
 | `ui` | JavaFX screens (`GameView` for the classic game, `DuelView` for the duel) and procedurally drawn cards, gems, tokens, patrons, cities, posts and royals. The table is built once with fixed-size slots that are updated in place and scaled as a whole to the window (`GameLayout`), so nothing shifts while playing; `TurnEffects` (unit tested) works out which pieces moved in a turn and `Effects` flies them across an overlay layer. |
 
-Network play is lockstep: the host sends the game mode and shuffle seed once and then every accepted move;
+Network play, on the LAN and online, is lockstep: the host sends the game mode and shuffle seed once and then every accepted move;
 each machine replays the turns with the same rules engine, so states cannot drift. The host
 validates every turn, and if a network player leaves mid-game a computer player takes over the seat.

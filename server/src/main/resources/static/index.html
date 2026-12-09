@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lapidary server</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; background: #1b1512; color: #f1e8dc; }
+  main { max-width: 720px; margin: 0 auto; padding: 48px 24px; }
+  h1 { font-family: Georgia, serif; color: #f0cf7e; margin: 0 0 4px; }
+  .muted { color: #a99682; }
+  code { background: #2d2420; padding: 2px 6px; border-radius: 4px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #3a2f2a; }
+  th { color: #f0cf7e; font-weight: 600; }
+  .status { font-size: 13px; padding: 2px 8px; border-radius: 10px; background: #3a2f2a; }
+  .WAITING { background: #2f5a3a; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="name">Lapidary server</h1>
+  <p class="muted" id="summary">Loading…</p>
+  <p>To play, open Lapidary, choose <strong>Play online</strong> and enter
+    <code id="address"></code> as the server.</p>
+  <h2>Open games</h2>
+  <table>
+    <thead><tr><th>Code</th><th>Game</th><th>Players</th><th>Status</th></tr></thead>
+    <tbody id="games"><tr><td colspan="4" class="muted">Loading…</td></tr></tbody>
+  </table>
+</main>
+<script>
+  document.getElementById('address').textContent = location.host;
+  function cell(text, cls) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    if (cls) td.className = cls;
+    return td;
+  }
+  async function refresh() {
+    try {
+      const [info, games] = await Promise.all(
+          [fetch('api/info').then(r => r.json()), fetch('api/games').then(r => r.json())]);
+      document.getElementById('name').textContent = info.name;
+      document.title = info.name;
+      document.getElementById('summary').textContent = 'Version ' + info.version + ' · ' + info.games
+          + ' game' + (info.games === 1 ? '' : 's') + ' · ' + info.players + ' player' + (info.players === 1 ? '' : 's');
+      const body = document.getElementById('games');
+      body.replaceChildren();
+      if (games.length === 0) {
+        const row = document.createElement('tr');
+        row.appendChild(cell('No public games right now. Create one from the game.', 'muted')).colSpan = 4;
+        body.appendChild(row);
+      }
+      for (const game of games) {
+        const row = document.createElement('tr');
+        const people = game.seats.filter(s => s.kind === 'PERSON').length;
+        const places = game.seats.filter(s => s.kind !== 'COMPUTER').length;
+        const computers = game.seats.length - places;
+        const players = people + ' of ' + places + (computers > 0 ? ' + ' + computers + ' computer' : '');
+        row.append(cell(game.code), cell(game.title), cell(players),
+            cell(game.status.toLowerCase()));
+        row.lastChild.replaceChildren(Object.assign(document.createElement('span'),
+            {className: 'status ' + game.status, textContent: game.status.toLowerCase()}));
+        body.appendChild(row);
+      }
+    } catch (e) {
+      document.getElementById('summary').textContent = 'The server did not answer: ' + e.message;
+    }
+  }
+  refresh();
+  setInterval(refresh, 5000);
+</script>
+</body>
+</html>
