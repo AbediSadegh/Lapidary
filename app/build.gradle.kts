@@ -76,6 +76,10 @@ tasks.register<Exec>("jpackage") {
     val packaging = layout.projectDirectory.dir("src/packaging")
     val appVersion = project.version.toString()
     inputs.files(jar, runtime)
+    // The kind of package and its version change the output too: without these, asking for an
+    // installer right after the application folder would count as up to date and do nothing.
+    inputs.property("installerType", type)
+    inputs.property("appVersion", appVersion)
     outputs.dir(output)
     doFirst {
         output.get().asFile.deleteRecursively()

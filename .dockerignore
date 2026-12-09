@@ -1,0 +1,11 @@
+# Only what the server image is built from.
+**
+!gradlew
+!gradle/
+!settings.gradle.kts
+!build.gradle.kts
+!app/build.gradle.kts
+!engine/
+!server/
+**/build/
+**/.gradle/

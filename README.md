@@ -1,5 +1,7 @@
 # Lapidary
 
+[![CI](https://github.com/AbediSadegh/Lapidary/actions/workflows/ci.yml/badge.svg)](https://github.com/AbediSadegh/Lapidary/actions/workflows/ci.yml)
+
 A gem-trading, engine-building card game written in Java 27 with JavaFX. Play against computer
 opponents, hot-seat on one screen, over your local network, or online through a Lapidary server
 (Spring Boot 4.2).
@@ -92,6 +94,14 @@ Or build one runnable jar and start it on any machine with Java 27:
 java -jar server/build/libs/lapidary-server.jar
 ```
 
+Or run it in a container: each release publishes an image for x64 and ARM64 servers.
+
+```bash
+docker run -p 8080:8080 ghcr.io/abedisadegh/lapidary-server:latest
+```
+
+`docker build -t lapidary-server .` builds the image from this repository.
+
 It listens on port 8080; players connect with *Play online* in the game and the server's address,
 such as `games.example.com` (port 8080 is assumed) or `https://games.example.com` behind an HTTPS
 proxy. Behind a proxy, also set `server.forward-headers-strategy=native` so the per-client game
@@ -131,6 +141,28 @@ protocol as LAN games.
 ```bash
 ./gradlew test
 ```
+
+## Continuous integration and releases
+
+GitHub Actions builds and tests every pull request and every commit to `main` on Linux, Windows
+and macOS, and checks that the server image builds and answers (`.github/workflows/ci.yml`).
+Dependabot proposes library, action and base image updates weekly.
+
+To release, set the new version in `build.gradle.kts`, merge it, then tag that commit:
+
+```bash
+git tag v1.3.0
+```
+
+```bash
+git push origin v1.3.0
+```
+
+The tag must match the version. `.github/workflows/release.yml` then tests everything again and
+publishes a GitHub release with the game for Windows (MSI installer and zip), macOS on Apple
+silicon (DMG and zip) and Linux on x64 and ARM64 (DEB and tar.gz), each with its own Java runtime,
+plus the server jar and checksums; and it pushes the server image to the GitHub Container Registry.
+A pull request that changes how releases are built runs the same jobs without publishing.
 
 ## Playing
 
