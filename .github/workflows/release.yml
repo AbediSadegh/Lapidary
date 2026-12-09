@@ -212,10 +212,28 @@ jobs:
       VERSION: ${{ needs.server.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Only the packages: other artifacts of the run, such as Docker's build record, stay out.
       - uses: actions/download-artifact@v8
         with:
+          name: server
+          path: dist
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: desktop-*
           path: dist
           merge-multiple: true
+
+      - name: Check the files
+        working-directory: dist
+        run: |
+          ls -l
+          # The server jar, and an installer and an archive for each of the four platforms.
+          expected=$((1 + 2 * 4))
+          if [[ $(ls | wc -l) -ne $expected ]]; then
+            echo "::error::Expected $expected files to release, found $(ls | wc -l)."
+            exit 1
+          fi
 
       - name: Write checksums
         working-directory: dist
