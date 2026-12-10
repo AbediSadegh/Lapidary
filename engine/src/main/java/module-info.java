@@ -1,7 +1,7 @@
 /**
  * The Lapidary game without a user interface: the rules of the classic game and the duel with
- * their modules, computer players, game sessions, the network protocol for LAN games, and the
- * client for online servers.
+ * their modules, computer players, game sessions, the network protocol for LAN games, the client
+ * for online servers, and the check for new releases.
  */
 module dev.lapidary.engine {
     requires java.logging;
@@ -14,4 +14,5 @@ module dev.lapidary.engine {
     exports dev.lapidary.net;
     exports dev.lapidary.online;
     exports dev.lapidary.session;
+    exports dev.lapidary.update;
 }

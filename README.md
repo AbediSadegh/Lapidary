@@ -193,8 +193,11 @@ A pull request that changes how releases are built runs the same jobs without pu
   the program, and the menu offers to resume it exactly where it was. Starting a new game asks
   before replacing it; finished games are removed.
 - **Settings**: master, music and effect volumes, mute, full screen, animation speed (full, fast
-  or off), the table's felt colour, how quickly computer players move, and whether affordable cards
-  are outlined. Changes apply at once and are remembered.
+  or off), the table's felt colour, how quickly computer players move, whether affordable cards
+  are outlined, and whether to hear about new versions. Changes apply at once and are remembered.
+- **New versions**: once a day the game asks GitHub whether a newer release is out and, if so, says
+  so at the top of the start screen, with a button that opens the download page. Nothing is sent
+  but the request itself. *Skip this version* hides that release; turn the check off in Settings.
 - **Statistics**: games played and won, best score, fastest win and winning streaks for the classic
   game and the duel. Games count when one person plays at this computer.
 

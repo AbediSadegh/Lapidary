@@ -33,6 +33,11 @@ base {
     archivesName = "lapidary"
 }
 
+tasks.compileJava {
+    // Records the version in module-info, where the game reads it to compare with new releases.
+    options.javaModuleVersion = provider { project.version.toString() }
+}
+
 application {
     // module-info.java makes this a modular application: Gradle runs it, and writes start scripts,
     // with everything on the module path, the configuration JavaFX supports.

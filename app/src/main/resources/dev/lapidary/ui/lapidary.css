@@ -542,3 +542,14 @@
 .online-game-title { -fx-text-fill: #f5ecdf; -fx-font-weight: bold; -fx-font-size: 14px; }
 .online-game-code { -fx-text-fill: #f0cf7e; -fx-font-family: "monospace"; -fx-font-weight: bold; }
 .online-game-detail { -fx-text-fill: #c9b8a4; -fx-font-size: 12px; }
+
+/* ---------- new version notice ---------- */
+.update-notice {
+    -fx-background-color: rgba(240, 207, 126, 0.10);
+    -fx-background-radius: 8;
+    -fx-border-color: rgba(240, 207, 126, 0.55);
+    -fx-border-radius: 8;
+    -fx-padding: 8 12;
+}
+.update-title { -fx-text-fill: #f5ecdf; -fx-font-weight: bold; }
+.update-detail { -fx-text-fill: #c9b8a4; -fx-font-size: 12px; }

@@ -16,13 +16,14 @@ import java.util.Objects;
  * @param tableColor          the colour of the felt
  * @param computerPace        how long computer players wait before moving
  * @param highlightAffordable outlines the cards the player can buy
+ * @param checkForUpdates     asks once a day whether a newer version has been released
  */
 public record Settings(double masterVolume, double musicVolume, double effectsVolume, boolean muted,
                        boolean fullScreen, Animations animations, TableColor tableColor,
-                       ComputerPace computerPace, boolean highlightAffordable) {
+                       ComputerPace computerPace, boolean highlightAffordable, boolean checkForUpdates) {
 
     public static final Settings DEFAULTS = new Settings(0.8, 0.55, 0.85, false, false, Animations.FULL,
-            TableColor.EMERALD, ComputerPace.NORMAL, true);
+            TableColor.EMERALD, ComputerPace.NORMAL, true, true);
 
     public Settings {
         masterVolume = volume(masterVolume);
@@ -110,46 +111,51 @@ public record Settings(double masterVolume, double musicVolume, double effectsVo
 
     public Settings withMasterVolume(double value) {
         return new Settings(value, musicVolume, effectsVolume, muted, fullScreen, animations, tableColor,
-                computerPace, highlightAffordable);
+                computerPace, highlightAffordable, checkForUpdates);
     }
 
     public Settings withMusicVolume(double value) {
         return new Settings(masterVolume, value, effectsVolume, muted, fullScreen, animations, tableColor,
-                computerPace, highlightAffordable);
+                computerPace, highlightAffordable, checkForUpdates);
     }
 
     public Settings withEffectsVolume(double value) {
         return new Settings(masterVolume, musicVolume, value, muted, fullScreen, animations, tableColor,
-                computerPace, highlightAffordable);
+                computerPace, highlightAffordable, checkForUpdates);
     }
 
     public Settings withMuted(boolean value) {
         return new Settings(masterVolume, musicVolume, effectsVolume, value, fullScreen, animations, tableColor,
-                computerPace, highlightAffordable);
+                computerPace, highlightAffordable, checkForUpdates);
     }
 
     public Settings withFullScreen(boolean value) {
         return new Settings(masterVolume, musicVolume, effectsVolume, muted, value, animations, tableColor,
-                computerPace, highlightAffordable);
+                computerPace, highlightAffordable, checkForUpdates);
     }
 
     public Settings withAnimations(Animations value) {
         return new Settings(masterVolume, musicVolume, effectsVolume, muted, fullScreen, value, tableColor,
-                computerPace, highlightAffordable);
+                computerPace, highlightAffordable, checkForUpdates);
     }
 
     public Settings withTableColor(TableColor value) {
         return new Settings(masterVolume, musicVolume, effectsVolume, muted, fullScreen, animations, value,
-                computerPace, highlightAffordable);
+                computerPace, highlightAffordable, checkForUpdates);
     }
 
     public Settings withComputerPace(ComputerPace value) {
         return new Settings(masterVolume, musicVolume, effectsVolume, muted, fullScreen, animations, tableColor,
-                value, highlightAffordable);
+                value, highlightAffordable, checkForUpdates);
     }
 
     public Settings withHighlightAffordable(boolean value) {
         return new Settings(masterVolume, musicVolume, effectsVolume, muted, fullScreen, animations, tableColor,
-                computerPace, value);
+                computerPace, value, checkForUpdates);
+    }
+
+    public Settings withCheckForUpdates(boolean value) {
+        return new Settings(masterVolume, musicVolume, effectsVolume, muted, fullScreen, animations, tableColor,
+                computerPace, highlightAffordable, value);
     }
 }
