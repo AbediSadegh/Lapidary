@@ -49,7 +49,7 @@ class NetworkClientTest {
     private BufferedReader in;
 
     /** Records what the client reports. */
-    private static final class Recorder implements NetworkClient.Listener {
+    private static class Recorder implements NetworkClient.Listener {
         final CompletableFuture<ClientSession<?, ?>> started = new CompletableFuture<>();
         final CompletableFuture<String> disconnected = new CompletableFuture<>();
         final AtomicInteger startedCalls = new AtomicInteger();
@@ -192,6 +192,36 @@ class NetworkClientTest {
         for (String token : new String[] {"", "short", "has spaces in it, too many", "x".repeat(65), "a/b+c=d0123456789"}) {
             assertThrows(IllegalArgumentException.class, () -> NetworkClient.rejoin(http, game, token, new Recorder()),
                     token);
+        }
+    }
+
+    @Test
+    void commentaryReachesTheGameButNotTheLobby() throws Exception {
+        java.util.concurrent.BlockingQueue<String> heard = new LinkedBlockingQueue<>();
+        Recorder recorder = new Recorder() {
+            @Override
+            public void started(ClientSession<?, ?> session) {
+                listen(session);
+                super.started(session);
+            }
+
+            private <S, M> void listen(ClientSession<S, M> session) {
+                session.addListener(new SessionListener<S, M>() {
+                    @Override
+                    public void commented(String text) {
+                        heard.add(text);
+                    }
+                });
+            }
+        };
+        try (NetworkClient client = connect(recorder)) {
+            out.println(Protocol.line(Protocol.COMMENT, Protocol.encodeText("Too early: no game yet")));
+            out.println(Protocol.line(Protocol.START, 7, 1, GameMode.CLASSIC.encode(), "Ada:HUMAN Bo:HUMAN"));
+            recorder.started.get(10, TimeUnit.SECONDS);
+            out.println(Protocol.line(Protocol.COMMENT, Protocol.encodeText("Ada opens with a bold reserve!")));
+            assertEquals("Ada opens with a bold reserve!", heard.poll(10, TimeUnit.SECONDS));
+            assertTrue(heard.isEmpty(), "the lobby comment was dropped");
+            assertEquals(1, client.seat());
         }
     }
 }

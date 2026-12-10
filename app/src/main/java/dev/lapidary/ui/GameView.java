@@ -86,9 +86,15 @@ final class GameView implements SessionListener<GameState, Turn> {
         void start();
     }
 
-    /** One line of the game log; {@code seat} is -1 for messages not tied to a player. */
+    /**
+     * One line of the game log; {@code seat} is -1 for messages not tied to a player and
+     * {@link #COMMENTARY} for the commentator's lines.
+     */
     record LogEntry(int seat, String text) {
     }
+
+    /** The log's seat for lines of live commentary. */
+    static final int COMMENTARY = -2;
 
     /** Button clicks this soon after a card's choices open are ignored, so a double click cannot pick one. */
     private static final long ARMING_NANOS = 280_000_000L;
@@ -99,6 +105,8 @@ final class GameView implements SessionListener<GameState, Turn> {
     private final GameSession<GameState, Turn> session;
     private final Runnable onLeave;
     private final Rematch rematch;
+    /** Claude beside the game, when it is played at this computer; null otherwise. */
+    private AssistantPanel assistant;
     /** Takes the seat back after the connection to an online game is lost; null for other games. */
     private final Runnable rejoin;
 
@@ -191,7 +199,7 @@ final class GameView implements SessionListener<GameState, Turn> {
         BorderPane layout = new BorderPane();
         layout.setTop(topBar());
         layout.setCenter(new GameLayout(table.view(), table.width, table.height, panels,
-                PlayerPanel.WIDTH, panels.getFirst().panelHeight(), GameLayout.MIN_SIDE, log, chat));
+                PlayerPanel.WIDTH, panels.getFirst().panelHeight(), GameLayout.MIN_SIDE, side(), chat));
 
         effectLayer.setMouseTransparent(true);
         effectLayer.setPickOnBounds(false);
@@ -860,6 +868,9 @@ final class GameView implements SessionListener<GameState, Turn> {
         }
         int actor = before.currentPlayer();
         lines.forEach(line -> addLog(actor, line));
+        if (assistant != null) {
+            assistant.afterTurn(actor, after, tip -> addLog(-1, AssistantPanel.TIP + tip));
+        }
         selection = TokenSet.EMPTY;
 
         // Where moving pieces start must be read before the table changes.
@@ -1013,6 +1024,18 @@ final class GameView implements SessionListener<GameState, Turn> {
     }
 
     @Override
+    public void commented(String text) {
+        addLog(COMMENTARY, text);
+    }
+
+    /** The log, with Claude in a tab beside it when the game is played at this computer. */
+    private Region side() {
+        AssistantPanel.Side side = AssistantPanel.attach(app, session, log);
+        assistant = side.panel();
+        return side.region();
+    }
+
+    @Override
     public void turnRejected(String reason) {
         showProblem(reason);
         render(false);
@@ -1064,9 +1087,15 @@ final class GameView implements SessionListener<GameState, Turn> {
                 setGraphic(null);
                 return;
             }
-            setText(item.text());
-            dot.setFill(item.seat() < 0 ? Color.web("#8f7f70") : Theme.seatColor(item.seat()));
+            boolean commentary = item.seat() == COMMENTARY;
+            setText(commentary ? "Commentator: " + item.text() : item.text());
+            dot.setFill(commentary ? Color.web("#f0c766")
+                    : item.seat() < 0 ? Color.web("#8f7f70") : Theme.seatColor(item.seat()));
             setGraphic(dot);
+            getStyleClass().remove("log-commentary");
+            if (commentary) {
+                getStyleClass().add("log-commentary");
+            }
         }
     }
 

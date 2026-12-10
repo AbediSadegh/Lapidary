@@ -23,6 +23,10 @@ public interface SessionListener<S, M> {
     default void message(String from, String text) {
     }
 
+    /** A line of live commentary on the game, from an online server's commentator. */
+    default void commented(String text) {
+    }
+
     /** A move submitted from this machine was rejected. */
     default void turnRejected(String reason) {
     }

@@ -6,6 +6,7 @@
 !build.gradle.kts
 !app/build.gradle.kts
 !engine/
+!assistant/
 !server/
 **/build/
 **/.gradle/

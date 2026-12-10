@@ -187,6 +187,11 @@ public final class NetworkClient implements AutoCloseable {
                 case Protocol.DENIED -> requireGame(game).receiveDenied(Protocol.decodeText(m.field(0)));
                 case Protocol.REPLACED -> requireGame(game).receiveReplaced(m.intField(0));
                 case Protocol.RETURNED -> requireGame(game).receiveReturned(m.intField(0));
+                case Protocol.COMMENT -> {
+                    if (game != null) { // commentary is for the game, not the lobby
+                        game.receiveComment(Protocol.decodeText(m.field(0)));
+                    }
+                }
                 case Protocol.END -> {
                     String reason = Protocol.decodeText(m.field(0));
                     connection.closeAfterSending(reason);

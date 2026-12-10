@@ -78,6 +78,11 @@ final class FxSessionBridge<S, M> implements SessionListener<S, M> {
     }
 
     @Override
+    public void commented(String text) {
+        post(l -> l.commented(text));
+    }
+
+    @Override
     public void turnRejected(String reason) {
         post(l -> l.turnRejected(reason));
     }

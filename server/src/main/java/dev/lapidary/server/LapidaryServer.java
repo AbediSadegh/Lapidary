@@ -1,5 +1,7 @@
 package dev.lapidary.server;
 
+import dev.lapidary.server.commentary.Commentary;
+import dev.lapidary.server.commentary.CommentaryProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
@@ -25,5 +27,11 @@ public class LapidaryServer {
     @Bean
     Clock clock() {
         return Clock.systemUTC();
+    }
+
+    /** Live commentary on online games, offered when the server has a Claude API key. */
+    @Bean
+    Commentary commentary(CommentaryProperties settings, Clock clock) {
+        return Commentary.from(settings, clock);
     }
 }

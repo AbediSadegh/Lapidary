@@ -5,6 +5,11 @@ import dev.lapidary.audio.AudioEngine;
 import dev.lapidary.audio.MusicTheme;
 import dev.lapidary.audio.SoundEffect;
 import dev.lapidary.online.OnlineClient;
+import dev.lapidary.assistant.AssistantException;
+import dev.lapidary.assistant.Claude;
+import dev.lapidary.assistant.LanguageModel;
+import dev.lapidary.profile.AssistantConfig;
+import dev.lapidary.profile.AssistantStore;
 import dev.lapidary.profile.SaveSlot;
 import dev.lapidary.profile.Settings;
 import dev.lapidary.profile.SettingsStore;
@@ -78,6 +83,11 @@ public final class LapidaryApp extends Application {
 
     private final Preferences preferences = Preferences.userNodeForPackage(LapidaryApp.class);
     private final SettingsStore settingsStore = SettingsStore.standard();
+    private final AssistantStore assistantStore = AssistantStore.standard();
+    private final ObjectProperty<AssistantConfig> assistant = new SimpleObjectProperty<>(AssistantConfig.DEFAULTS);
+    /** The connection to Claude, made on first use for the setup it was made with. Guarded by this. */
+    private Claude claude;
+    private AssistantConfig claudeFor;
     private final StatisticsStore statisticsStore = StatisticsStore.standard();
     private final SaveSlot saveSlot = SaveSlot.standard();
     private final ObjectProperty<Settings> settings = new SimpleObjectProperty<>(Settings.DEFAULTS);
@@ -96,6 +106,7 @@ public final class LapidaryApp extends Application {
     public void start(Stage primaryStage) {
         this.stage = primaryStage;
         settings.set(settingsStore.load());
+        assistant.set(assistantStore.load());
         updates = ownVersion().map(UpdateCheck::standard).orElse(null);
         audio = AudioEngine.start();
         applyAudio(settings.get());
@@ -139,6 +150,7 @@ public final class LapidaryApp extends Application {
 
     @Override
     public void stop() {
+        closeClaude();
         runCleanup();
         audio.close();
         Platform.exit();
@@ -369,6 +381,58 @@ public final class LapidaryApp extends Application {
         alert.initOwner(stage);
         alert.setHeaderText("The connection to the server was lost");
         return alert.showAndWait().filter(button -> button == rejoin).isPresent();
+    }
+
+    // ------------------------------------------------------------------ the Claude assistant
+
+    AssistantConfig assistantConfig() {
+        return assistant.get();
+    }
+
+    ReadOnlyObjectProperty<AssistantConfig> assistantProperty() {
+        return assistant;
+    }
+
+    void updateAssistant(UnaryOperator<AssistantConfig> change) {
+        AssistantConfig now = change.apply(assistant.get());
+        assistantStore.save(now);
+        assistant.set(now);
+    }
+
+    /** Whether Claude has credentials to try: a key in the settings or in the environment. */
+    boolean assistantReady() {
+        return assistant.get().key().isPresent() || !System.getenv().getOrDefault("ANTHROPIC_API_KEY", "").isBlank();
+    }
+
+    /** Claude, as the assistant's settings say at the moment each question is asked. */
+    LanguageModel assistantModel() {
+        return (prompt, onText) -> claude().answer(prompt, onText);
+    }
+
+    private synchronized Claude claude() throws AssistantException {
+        AssistantConfig config = assistant.get();
+        if (claude == null || !config.equals(claudeFor)) {
+            closeClaude();
+            try {
+                claude = Claude.connect(config.key(), config.model());
+            } catch (RuntimeException e) {
+                throw new AssistantException(AssistantException.Kind.NO_CREDENTIALS,
+                        "No Claude API key: add one in the assistant's settings.", e);
+            }
+            claudeFor = config;
+        }
+        return claude;
+    }
+
+    private synchronized void closeClaude() {
+        if (claude != null) {
+            claude.close();
+            claude = null;
+        }
+    }
+
+    void showAssistantSettings() {
+        AssistantSettingsDialog.show(this);
     }
 
     void showSettings() {

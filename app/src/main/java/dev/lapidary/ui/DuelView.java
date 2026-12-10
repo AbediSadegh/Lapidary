@@ -101,6 +101,8 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
     private final GameSession<DuelState, DuelMove> session;
     private final Runnable onLeave;
     private final GameView.Rematch rematch;
+    /** Claude beside the game, when it is played at this computer; null otherwise. */
+    private AssistantPanel assistant;
     /** Takes the seat back after the connection to an online game is lost; null for other games. */
     private final Runnable rejoin;
 
@@ -229,7 +231,7 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
         BorderPane layout = new BorderPane();
         layout.setTop(topBar());
         layout.setCenter(new GameLayout(table.view(), table.width, table.height, panels,
-                DuelPlayerPanel.WIDTH, panels.getFirst().panelHeight(), SIDE_WIDTH, log, chat));
+                DuelPlayerPanel.WIDTH, panels.getFirst().panelHeight(), SIDE_WIDTH, side(), chat));
         effectLayer.setMouseTransparent(true);
         effectLayer.setPickOnBounds(false);
         root.getChildren().addAll(layout, effectLayer);
@@ -1238,6 +1240,10 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
         }
         int actor = before.currentPlayer();
         lines.forEach(line -> addLog(actor, line));
+        // A duel turn is several moves: a tip comes when the player's whole turn is over.
+        if (assistant != null && (after.currentPlayer() != actor || after.isGameOver())) {
+            assistant.afterTurn(actor, after, tip -> addLog(-1, AssistantPanel.TIP + tip));
+        }
         List<Flight> flights = flights(before, after);
         render(true);
         TurnSounds.duel(before, after).forEach(cue -> app.sound(cue.effect(), cue.delay()));
@@ -1380,6 +1386,18 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
             }
         }
         addLog(seat, from.isEmpty() ? text : from + ": " + text);
+    }
+
+    @Override
+    public void commented(String text) {
+        addLog(GameView.COMMENTARY, text);
+    }
+
+    /** The log, with Claude in a tab beside it when the game is played at this computer. */
+    private Region side() {
+        AssistantPanel.Side side = AssistantPanel.attach(app, session, log);
+        assistant = side.panel();
+        return side.region();
     }
 
     @Override

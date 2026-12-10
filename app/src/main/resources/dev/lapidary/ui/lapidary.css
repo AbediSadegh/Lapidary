@@ -553,3 +553,22 @@
 }
 .update-title { -fx-text-fill: #f5ecdf; -fx-font-weight: bold; }
 .update-detail { -fx-text-fill: #c9b8a4; -fx-font-size: 12px; }
+
+/* ---------- Claude: the coach and the analyst beside the game, the commentator in the log ---------- */
+.side-tabs .tab-header-background { -fx-background-color: transparent; }
+.side-tabs .tab { -fx-background-color: #2a211c; -fx-background-radius: 6 6 0 0; -fx-padding: 3 12; }
+.side-tabs .tab:selected { -fx-background-color: #3b2e25; }
+.side-tabs .tab .tab-label { -fx-text-fill: #e8ddd0; -fx-font-weight: bold; }
+.side-tabs > .tab-content-area { -fx-background-color: transparent; -fx-padding: 4 0 0 0; }
+.assistant { -fx-padding: 8 10; -fx-background-color: #1b1512; -fx-background-radius: 0 6 6 6; }
+.assistant-title { -fx-text-fill: #f0cf7e; -fx-font-size: 15px; -fx-font-weight: bold; }
+.assistant-model { -fx-text-fill: #a99682; -fx-font-size: 11.5px; }
+.assistant-action { -fx-font-size: 12px; -fx-padding: 4 10; }
+.assistant-scroll { -fx-background-color: transparent; -fx-background: transparent; }
+.assistant-scroll > .viewport { -fx-background-color: transparent; }
+.assistant-history { -fx-padding: 4 6 4 2; }
+.assistant-hint { -fx-text-fill: #c9b8a4; -fx-font-style: italic; }
+.assistant-question { -fx-text-fill: #f0cf7e; -fx-font-weight: bold; -fx-font-size: 12.5px; }
+.assistant-answer { -fx-text-fill: #f5ecdf; -fx-font-size: 13px; -fx-line-spacing: 2; }
+.assistant-status { -fx-text-fill: #ffb4a8; -fx-font-size: 12px; }
+.log-commentary { -fx-text-fill: #f3d58a; -fx-font-style: italic; }

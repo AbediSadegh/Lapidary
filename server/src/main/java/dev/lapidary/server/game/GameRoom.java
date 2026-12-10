@@ -1,6 +1,7 @@
 package dev.lapidary.server.game;
 
 import dev.lapidary.ai.Difficulty;
+import dev.lapidary.assistant.Table;
 import dev.lapidary.core.IllegalMoveException;
 import dev.lapidary.net.Protocol;
 import dev.lapidary.net.Protocol.Message;
@@ -9,6 +10,8 @@ import dev.lapidary.online.GameSummary;
 import dev.lapidary.online.GameSummary.SeatKind;
 import dev.lapidary.online.GameSummary.Status;
 import dev.lapidary.online.NewGame;
+import dev.lapidary.server.commentary.Commentary;
+import dev.lapidary.server.commentary.CommentaryDesk;
 import dev.lapidary.session.GameMode;
 import dev.lapidary.session.LocalSession;
 import dev.lapidary.session.Ruleset;
@@ -22,8 +25,10 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -48,6 +53,10 @@ public final class GameRoom {
 
     static final int MAX_NAME = 20;
     static final int MAX_CHAT = 300;
+    /** Log lines kept for the commentator. */
+    private static final int RECENT_LOG = 16;
+    /** Points in one turn that make a moment worth a line. */
+    private static final int BIG_SCORE = 3;
     private static final String[] COMPUTER_NAMES = {"Agate", "Beryl", "Citrine", "Jasper"};
     private static final SecureRandom TOKENS = new SecureRandom();
 
@@ -63,6 +72,12 @@ public final class GameRoom {
     private final ScheduledExecutorService computers;
     private final Clock clock;
     private final Instant created;
+    private final Commentary commentary;
+    /** Whether this game has live commentary: asked for, and offered by the server. */
+    private final boolean commented;
+    /** The latest lines of the game log, for the commentator. Guarded by itself. */
+    private final Deque<String> recentLog = new ArrayDeque<>();
+    private volatile CommentaryDesk desk;
 
     private final List<Slot> slots = new ArrayList<>();
     /** The seat of every person connected. */
@@ -88,7 +103,8 @@ public final class GameRoom {
     }
 
     private GameRoom(String code, GameMode mode, String title, boolean listed, List<Slot> slots,
-                     Duration computerDelay, ScheduledExecutorService computers, Clock clock) {
+                     Duration computerDelay, ScheduledExecutorService computers, Clock clock, Commentary commentary,
+                     boolean commented) {
         this.code = code;
         this.mode = mode;
         this.title = title;
@@ -97,6 +113,8 @@ public final class GameRoom {
         this.computerDelay = computerDelay;
         this.computers = computers;
         this.clock = clock;
+        this.commentary = commentary;
+        this.commented = commented;
         this.created = clock.instant();
         this.lastActivity = created;
     }
@@ -108,6 +126,16 @@ public final class GameRoom {
      */
     static GameRoom create(String code, NewGame request, Duration computerDelay, ScheduledExecutorService computers,
                            Clock clock) {
+        return create(code, request, computerDelay, computers, clock, Commentary.none(clock));
+    }
+
+    /**
+     * Sets up a game from a request, with live commentary if it asks for it and the server offers it.
+     *
+     * @throws IllegalArgumentException if the request is not a game that can be played
+     */
+    static GameRoom create(String code, NewGame request, Duration computerDelay, ScheduledExecutorService computers,
+                           Clock clock, Commentary commentary) {
         Objects.requireNonNull(request, "request");
         if (request.mode() == null || request.mode().isBlank()) {
             throw new IllegalArgumentException("Choose a game.");
@@ -139,7 +167,8 @@ public final class GameRoom {
         }
         String host = cleanName(request.host());
         String title = host.isEmpty() ? "Game " + code : host + "'s game";
-        return new GameRoom(code, mode, title, request.listed(), slots, computerDelay, computers, clock);
+        return new GameRoom(code, mode, title, request.listed(), slots, computerDelay, computers, clock, commentary,
+                request.commentary() && commentary.available());
     }
 
     public String code() {
@@ -171,7 +200,7 @@ public final class GameRoom {
         List<GameSummary.Seat> seats = slots.stream()
                 .map(slot -> new GameSummary.Seat(slot.kind == SeatKind.OPEN ? "" : slot.name, slot.kind))
                 .toList();
-        return new GameSummary(code, title, mode.encode(), status, seats, listed);
+        return new GameSummary(code, title, mode.encode(), status, seats, listed, commented);
     }
 
     // ------------------------------------------------------------------ messages from players
@@ -398,6 +427,28 @@ public final class GameRoom {
         seated.forEach((peer, seat) -> peer.send(Protocol.line(Protocol.START, seed, seat, mode.encode(), names)));
         // Safe under the room's lock: the session's listeners never take it.
         started.start();
+        if (commented) {
+            CommentaryDesk opened = commentary.open(mode,
+                    line -> broadcast(Protocol.line(Protocol.COMMENT, Protocol.encodeText(line))));
+            desk = opened;
+            opened.started(table(started.state()));
+        }
+    }
+
+    /** The game as the commentator sees it: what every player sees, and the latest turns. */
+    private Table table(Object state) {
+        List<String> seats = new ArrayList<>();
+        synchronized (this) {
+            for (Slot slot : slots) {
+                seats.add(slot.kind == SeatKind.COMPUTER ? "the computer (" + slot.difficulty.label() + ")"
+                        : "a person online");
+            }
+        }
+        List<String> recent;
+        synchronized (recentLog) {
+            recent = List.copyOf(recentLog);
+        }
+        return new Table(mode, state, Table.EVERYONE, seats, recent);
     }
 
     private <S, M> LocalSession<S, M> create(Ruleset<S, M> ruleset, List<Seat> seats, long seed) {
@@ -432,6 +483,30 @@ public final class GameRoom {
                 finishedAt = lastActivity;
                 status = Status.FINISHED;
             }
+            CommentaryDesk commentator = desk;
+            if (commentator != null) {
+                synchronized (recentLog) {
+                    log.forEach(recentLog::addLast);
+                    while (recentLog.size() > RECENT_LOG) {
+                        recentLog.removeFirst();
+                    }
+                }
+                // Only hands over a copy: the line is written elsewhere, never under the session's lock.
+                commentator.played(table(after), worthALine(before, after));
+            }
+        }
+
+        /** A new round, or a big score: moments the commentator speaks to. */
+        private boolean worthALine(S before, S after) {
+            if (ruleset.currentPlayer(after) == 0 && ruleset.currentPlayer(before) != 0) {
+                return true;
+            }
+            for (int seat = 0; seat < slots.size(); seat++) {
+                if (ruleset.points(after, seat) - ruleset.points(before, seat) >= BIG_SCORE) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         @Override
@@ -478,6 +553,10 @@ public final class GameRoom {
             peers = List.copyOf(seated.keySet());
             seated.clear();
             game = session;
+        }
+        CommentaryDesk commentator = desk;
+        if (commentator != null) {
+            commentator.close();
         }
         if (game != null) {
             game.close();

@@ -36,6 +36,7 @@ import java.util.List;
  *                  CHAT &lt;from&gt; &lt;text&gt;           from is empty for system notices
  *                  REPLACED &lt;seat&gt;               a computer player took over the seat
  *                  RETURNED &lt;seat&gt;               the seat's player is back; the computer stops
+ *                  COMMENT &lt;text&gt;                a line of live commentary from an online server
  *                  END &lt;reason&gt;                  the host closed the game
  * </pre>
  *
@@ -46,8 +47,8 @@ import java.util.List;
 public final class Protocol {
 
     /**
-     * Version 4 added rejoining online games; 3 added computer players' difficulty to START; 2
-     * added the game mode.
+     * Version 4 added rejoining online games and live commentary; 3 added computer players'
+     * difficulty to START; 2 added the game mode.
      */
     public static final String VERSION = "LAPIDARY-4";
     public static final int DEFAULT_PORT = 47810;
@@ -67,6 +68,7 @@ public final class Protocol {
     public static final String CHAT = "CHAT";
     public static final String REPLACED = "REPLACED";
     public static final String RETURNED = "RETURNED";
+    public static final String COMMENT = "COMMENT";
     public static final String END = "END";
 
     private Protocol() {

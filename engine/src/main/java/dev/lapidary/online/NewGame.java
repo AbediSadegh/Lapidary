@@ -12,9 +12,10 @@ import java.util.Objects;
  * @param host   the creator's name, used for the game's title
  * @param mode   the game, as {@link dev.lapidary.session.GameMode#encode()} writes it
  * @param seats  every seat in order: at least one for a person
- * @param listed whether the game appears in the public list; otherwise only its code finds it
+ * @param listed     whether the game appears in the public list; otherwise only its code finds it
+ * @param commentary asks for live commentary, if the server offers it
  */
-public record NewGame(String host, String mode, List<Seat> seats, boolean listed) {
+public record NewGame(String host, String mode, List<Seat> seats, boolean listed, Boolean commentary) {
 
     /**
      * A seat for a person, or for a computer player of the given difficulty.
@@ -34,5 +35,11 @@ public record NewGame(String host, String mode, List<Seat> seats, boolean listed
 
     public NewGame {
         seats = seats == null ? List.of() : List.copyOf(seats);
+        commentary = Boolean.TRUE.equals(commentary); // optional in requests
+    }
+
+    /** A game without live commentary. */
+    public NewGame(String host, String mode, List<Seat> seats, boolean listed) {
+        this(host, mode, seats, listed, false);
     }
 }

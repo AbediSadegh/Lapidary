@@ -1,3 +1,6 @@
+import java.lang.module.ModuleFinder
+import java.lang.module.Configuration as ModuleGraph
+
 plugins {
     application
 }
@@ -20,6 +23,7 @@ val javaFxPlatform: String = (findProperty("javafxPlatform") as String?) ?: run 
 
 dependencies {
     implementation(project(":engine"))
+    implementation(project(":assistant"))
     listOf("base", "graphics", "controls").forEach {
         implementation("org.openjfx:javafx-$it:${libs.versions.javafx.get()}:$javaFxPlatform")
     }
@@ -64,6 +68,55 @@ tasks.register<JavaExec>("icons") {
 }
 
 /*
+ * The modules the packaged game needs, found by resolving its module graph: the game's own and its
+ * libraries' jars, and the JDK modules they require. Some libraries of the Anthropic SDK are
+ * automatic modules, which jlink cannot link, so the runtime holds only the JDK and the rest ship
+ * beside it on the module path.
+ */
+fun gameModules(jars: Collection<File>): Pair<List<File>, Set<String>> {
+    val finder = ModuleFinder.of(*jars.map { it.toPath() }.toTypedArray())
+    val graph = ModuleGraph.empty().resolve(ModuleFinder.compose(finder, ModuleFinder.ofSystem()), ModuleFinder.of(),
+        setOf("dev.lapidary"))
+    val libraries = mutableListOf<File>()
+    val jdk = sortedSetOf<String>()
+    for (module in graph.modules()) {
+        val location = module.reference().location().orElseThrow()
+        if (location.scheme == "jrt") jdk += module.name() else libraries += File(location)
+    }
+    return libraries to jdk
+}
+
+/** JDK modules libraries use without requiring them: SQL date types, and sun.misc.Unsafe. */
+val optionalJdkModules = listOf("java.sql", "jdk.unsupported")
+
+val jpackageWork = layout.buildDirectory.dir("jpackage-work")
+
+tasks.register<Exec>("jpackageRuntime") {
+    group = "distribution"
+    description = "Links the Java runtime the packaged game runs on and gathers its modules."
+    dependsOn(tasks.jar)
+    val jar = tasks.jar.flatMap { it.archiveFile }
+    val runtime = configurations.runtimeClasspath
+    val work = jpackageWork
+    inputs.files(jar, runtime)
+    outputs.dir(work)
+    doFirst {
+        val dir = work.get().asFile
+        dir.deleteRecursively()
+        val (libraries, jdk) = gameModules(listOf(jar.get().asFile) + runtime.get().files)
+        val mods = File(dir, "mods").apply { mkdirs() }
+        libraries.forEach { it.copyTo(File(mods, it.name)) }
+        val home = javaLauncher27.get().metadata.installationPath
+        executable = home.file(if (isWindows) "bin/jlink.exe" else "bin/jlink").asFile.absolutePath
+        args(
+            "--add-modules", (jdk + optionalJdkModules).sorted().joinToString(","),
+            "--strip-native-commands", "--strip-debug", "--no-header-files", "--no-man-pages",
+            "--output", File(dir, "runtime").absolutePath,
+        )
+    }
+}
+
+/*
  * A native application for the operating system running the build, with its own Java runtime, so
  * players need nothing installed. jpackage can only package for the system it runs on: run this
  * task on Windows, macOS and Linux to get all three.
@@ -73,14 +126,13 @@ tasks.register<JavaExec>("icons") {
 tasks.register<Exec>("jpackage") {
     group = "distribution"
     description = "Builds a native application with its own Java runtime for this operating system."
-    dependsOn(tasks.jar)
+    dependsOn("jpackageRuntime")
     val type = (findProperty("installerType") as String?) ?: "app-image"
     val output = layout.buildDirectory.dir("jpackage")
-    val jar = tasks.jar.flatMap { it.archiveFile }
-    val runtime = configurations.runtimeClasspath
+    val work = jpackageWork
     val packaging = layout.projectDirectory.dir("src/packaging")
     val appVersion = project.version.toString()
-    inputs.files(jar, runtime)
+    inputs.dir(work)
     // The kind of package and its version change the output too: without these, asking for an
     // installer right after the application folder would count as up to date and do nothing.
     inputs.property("installerType", type)
@@ -91,7 +143,6 @@ tasks.register<Exec>("jpackage") {
         val home = javaLauncher27.get().metadata.installationPath
         executable = home.file(if (isWindows) "bin/jpackage.exe" else "bin/jpackage").asFile.absolutePath
         val icon = packaging.file(if (isWindows) "lapidary.ico" else if (isMac) "lapidary.icns" else "lapidary.png")
-        val modulePath = (listOf(jar.get().asFile) + runtime.get().files).joinToString(File.pathSeparator)
         args(
             "--type", type,
             "--name", "Lapidary",
@@ -99,7 +150,8 @@ tasks.register<Exec>("jpackage") {
             "--vendor", "Lapidary",
             "--description", "A gem-trading card game with computer opponents and network play",
             "--dest", output.get().asFile.absolutePath,
-            "--module-path", modulePath,
+            "--runtime-image", work.get().dir("runtime").asFile.absolutePath,
+            "--module-path", work.get().dir("mods").asFile.absolutePath,
             "--module", "dev.lapidary/dev.lapidary.Launcher",
             "--java-options", "--enable-native-access=javafx.graphics",
             "--icon", icon.asFile.absolutePath,

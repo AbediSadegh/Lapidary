@@ -281,4 +281,28 @@ class ProfileTest {
         node.put("latestPage", "not a page at all");
         assertEquals(Optional.empty(), check.notice());
     }
+
+    // ------------------------------------------------------------------ the Claude assistant
+
+    @Test
+    void theAssistantsSetupSurvivesARestartAndNeverShowsTheKey() {
+        Preferences node = memory();
+        assertEquals(AssistantConfig.DEFAULTS, new AssistantStore(node).load());
+        assertEquals(dev.lapidary.assistant.ClaudeModel.OPUS, AssistantConfig.DEFAULTS.model());
+        assertTrue(AssistantConfig.DEFAULTS.key().isEmpty());
+
+        AssistantConfig mine = AssistantConfig.DEFAULTS.withApiKey("  sk-ant-secret  ")
+                .withModel(dev.lapidary.assistant.ClaudeModel.HAIKU).withTips(true);
+        new AssistantStore(node).save(mine);
+        AssistantConfig loaded = new AssistantStore(node).load();
+        assertEquals(mine, loaded);
+        assertEquals(Optional.of("sk-ant-secret"), loaded.key(), "trimmed");
+        assertFalse(loaded.toString().contains("secret"), loaded.toString());
+
+        new AssistantStore(node).save(loaded.withApiKey(""));
+        assertTrue(new AssistantStore(node).load().key().isEmpty(), "a cleared key is gone");
+        node.put("model", "gpt-4");
+        assertEquals(AssistantConfig.DEFAULTS.model(), new AssistantStore(node).load().model(),
+                "an unknown model falls back to the default");
+    }
 }
