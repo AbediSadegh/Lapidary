@@ -146,4 +146,23 @@ class AiPlayerTest {
         assertFalse(AiPlayer.knownCards(afterB, 0).contains(hidden));
         assertTrue(AiPlayer.knownCards(afterB, 1).contains(hidden));
     }
+
+    @Test
+    void rankedTurnsAreLegalBestFirstAndTheSameEveryTime() {
+        GameState state = GameState.newGame(List.of("Ada", "Bo", "Cy"), 21);
+        for (int turn = 0; turn < 12; turn++) {
+            state = Rules.apply(state, new AiPlayer(Difficulty.NORMAL, turn).chooseTurn(state));
+        }
+        AiPlayer hard = new AiPlayer(Difficulty.HARD, 5);
+        List<AiPlayer.RankedTurn> ranked = hard.rankTurns(state, 3);
+        assertEquals(3, ranked.size());
+        for (int i = 1; i < ranked.size(); i++) {
+            assertTrue(ranked.get(i - 1).score() >= ranked.get(i).score(), "best first");
+        }
+        for (AiPlayer.RankedTurn option : ranked) {
+            Rules.apply(state, option.turn()); // throws if illegal
+        }
+        assertEquals(ranked, new AiPlayer(Difficulty.HARD, 99).rankTurns(state, 3), "no randomness");
+        assertEquals(1, new AiPlayer(Difficulty.NORMAL, 1).rankTurns(state, 1).size());
+    }
 }

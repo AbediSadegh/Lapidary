@@ -12,9 +12,11 @@ import java.util.Optional;
  * @param code   short code that identifies the game; friends join a private game with it
  * @param title  for example "Ada's game"
  * @param mode   the game, as {@link GameMode#encode()} writes it
- * @param listed whether the game appears in the public list
+ * @param listed     whether the game appears in the public list
+ * @param commentary whether a commentator talks the players through the game
  */
-public record GameSummary(String code, String title, String mode, Status status, List<Seat> seats, boolean listed) {
+public record GameSummary(String code, String title, String mode, Status status, List<Seat> seats, boolean listed,
+                          Boolean commentary) {
 
     /** Where a game is in its life. */
     public enum Status {
@@ -41,6 +43,12 @@ public record GameSummary(String code, String title, String mode, Status status,
         Objects.requireNonNull(mode);
         Objects.requireNonNull(status);
         seats = List.copyOf(seats);
+        commentary = Boolean.TRUE.equals(commentary); // absent from servers that predate it
+    }
+
+    /** A game without live commentary. */
+    public GameSummary(String code, String title, String mode, Status status, List<Seat> seats, boolean listed) {
+        this(code, title, mode, status, seats, listed, false);
     }
 
     /** Seats still waiting for a person. */

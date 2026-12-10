@@ -178,6 +178,10 @@ public final class ClientSession<S, M> implements GameSession<S, M> {
         return client.rejoinToken();
     }
 
+    void receiveComment(String text) {
+        listeners.forEach(l -> l.commented(text));
+    }
+
     void receiveChat(String from, String text) {
         listeners.forEach(l -> l.message(from, text));
     }

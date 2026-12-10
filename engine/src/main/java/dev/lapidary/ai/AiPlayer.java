@@ -76,6 +76,36 @@ public final class AiPlayer {
     private record Candidate(Turn turn, GameState next, double score) {
     }
 
+    /**
+     * A complete turn and how good this player judges it for the seat about to move; higher is
+     * better, in the evaluator's units, in which a prestige point is worth ten.
+     */
+    public record RankedTurn(Turn turn, double score) {
+    }
+
+    /**
+     * The best turns for the player about to move, best first, judged as this player would but
+     * without the randomness it plays with: suggestions to show a person. Like every computer
+     * player it looks only at cards that player can see.
+     */
+    public List<RankedTurn> rankTurns(GameState state, int limit) {
+        if (state.isGameOver()) {
+            throw new IllegalStateException("The game is over");
+        }
+        int seat = state.currentPlayer();
+        Set<Integer> known = knownCards(state, seat);
+        List<Candidate> shortlist = candidates(state, seat, known).stream()
+                .sorted(Comparator.comparingDouble(Candidate::score).reversed())
+                .limit(Math.max(limit, HARD_CANDIDATES))
+                .toList();
+        return shortlist.stream()
+                .map(c -> new RankedTurn(c.turn(),
+                        difficulty == Difficulty.HARD ? lookahead(c.next(), seat, known) : c.score()))
+                .sorted(Comparator.comparingDouble(RankedTurn::score).reversed())
+                .limit(limit)
+                .toList();
+    }
+
     /** Cards the seat can see: the display, its own reserve, and face-up reserves of others. */
     static Set<Integer> knownCards(GameState state, int seat) {
         Set<Integer> known = new HashSet<>();
