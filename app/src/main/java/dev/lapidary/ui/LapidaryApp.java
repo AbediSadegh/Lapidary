@@ -65,12 +65,8 @@ public final class LapidaryApp extends Application {
     private static final String PREF_NAME = "playerName";
     private static final String PREF_HOST = "lastHost";
     private static final String PREF_SERVER = "lastServer";
-    private static final String PREF_MODE = "lastMode";
     private static final String PREF_ONLINE_SEAT = "lastOnlineSeat";
-
-    /** A seat in an online game the player can take back: the server's address, the game's code, the token. */
-    record OnlineSeat(String server, String code, String token) {
-    }
+    private static final String PREF_MODE = "lastMode";
 
     private final Preferences preferences = Preferences.userNodeForPackage(LapidaryApp.class);
     private final SettingsStore settingsStore = SettingsStore.standard();
@@ -222,17 +218,8 @@ public final class LapidaryApp extends Application {
         preferences.put(PREF_SERVER, server);
     }
 
-    /** The game chosen last time, so the setup screens start from it. */
-    GameMode lastMode() {
-        try {
-            return GameMode.decode(preferences.get(PREF_MODE, GameMode.CLASSIC.encode()));
-        } catch (IllegalArgumentException e) {
-            return GameMode.CLASSIC;
-        }
-    }
-
-    void setLastMode(GameMode mode) {
-        preferences.put(PREF_MODE, mode.encode());
+    /** A seat in an online game the player can take back: the server's address, the game's code, the token. */
+    record OnlineSeat(String server, String code, String token) {
     }
 
     /** The online game the player last sat down in, which they may take back after a crash or restart. */
@@ -247,6 +234,19 @@ public final class LapidaryApp extends Application {
 
     void forgetLastOnlineSeat() {
         preferences.remove(PREF_ONLINE_SEAT);
+    }
+
+    /** The game chosen last time, so the setup screens start from it. */
+    GameMode lastMode() {
+        try {
+            return GameMode.decode(preferences.get(PREF_MODE, GameMode.CLASSIC.encode()));
+        } catch (IllegalArgumentException e) {
+            return GameMode.CLASSIC;
+        }
+    }
+
+    void setLastMode(GameMode mode) {
+        preferences.put(PREF_MODE, mode.encode());
     }
 
     // ------------------------------------------------------------------ screens
