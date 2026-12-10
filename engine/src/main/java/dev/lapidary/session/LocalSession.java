@@ -12,6 +12,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -194,6 +195,22 @@ public final class LocalSession<S, M> implements GameSession<S, M> {
         scheduleAiIfNeeded();
     }
 
+    /**
+     * Gives a seat back to its network player, who lost the connection and has come back: a
+     * computer that took over stops playing it. While this session's lock is held, so no move can
+     * be played in between, {@code catchUp} receives every move so far, to bring the player's copy
+     * of the game up to date. Only call it for a seat a network player had.
+     */
+    public synchronized void returnToPlayer(int seat, Consumer<List<M>> catchUp) {
+        Seat old = seats.get(seat);
+        catchUp.accept(List.copyOf(history));
+        if (old.kind() == SeatKind.AI) {
+            seats.set(seat, Seat.remote(old.name()));
+            listeners.forEach(l -> l.seatsChanged(List.copyOf(seats)));
+            postMessage("", old.name() + " is back and plays again.");
+        }
+    }
+
     @Override
     public void sendChat(String text) {
         String name;
@@ -271,7 +288,8 @@ public final class LocalSession<S, M> implements GameSession<S, M> {
         try {
             M move = bot.choose(snapshot); // think without holding the lock
             synchronized (this) {
-                if (!closed && state == snapshot) {
+                // Its player may have come back while the computer was thinking.
+                if (!closed && state == snapshot && seats.get(seat).kind() == SeatKind.AI) {
                     play(seat, move);
                 }
             }

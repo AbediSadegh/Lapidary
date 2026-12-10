@@ -78,7 +78,9 @@ final class PlayHandler extends TextWebSocketHandler {
             peers.remove(peer);
             peer.stop();
             if (room != null) {
-                room.left(peer);
+                // Leaving the game closes the connection normally; a dropped one never does. (An idle
+                // timeout, which is how a silently dropped connection is noticed, closes it as 1001.)
+                room.left(peer, status.getCode() == CloseStatus.NORMAL.getCode());
             }
         }
     }

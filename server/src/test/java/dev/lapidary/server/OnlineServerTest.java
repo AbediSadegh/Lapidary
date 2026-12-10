@@ -33,7 +33,11 @@ import java.net.http.HttpResponse;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.net.http.WebSocket;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -76,9 +80,12 @@ class OnlineServerTest {
         final CompletableFuture<String> rejected = new CompletableFuture<>();
         final CompletableFuture<ClientSession<?, ?>> started = new CompletableFuture<>();
         final CompletableFuture<List<Seat>> seatsChanged = new CompletableFuture<>();
+        final BlockingQueue<List<Seat>> seatChanges = new LinkedBlockingQueue<>();
         final CountDownLatch gameOver = new CountDownLatch(1);
         final List<String> denials = new CopyOnWriteArrayList<>();
         final List<String> chat = new CopyOnWriteArrayList<>();
+        /** The game as it was handed over, before this player's first move. */
+        volatile Object firstState;
         private final long seed;
 
         Player(long seed) {
@@ -101,6 +108,7 @@ class OnlineServerTest {
 
         @Override
         public void started(ClientSession<?, ?> session) {
+            firstState = session.state();
             autoPlay(session);
             started.complete(session);
         }
@@ -132,6 +140,7 @@ class OnlineServerTest {
                 @Override
                 public void seatsChanged(List<Seat> seats) {
                     seatsChanged.complete(seats);
+                    seatChanges.add(seats);
                 }
 
                 @Override
@@ -266,6 +275,95 @@ class OnlineServerTest {
         List<Seat> seats = await(ada.seatsChanged);
         assertEquals(SeatKind.AI, seats.get(1).kind());
         assertTrue(ada.gameOver.await(90, TimeUnit.SECONDS), "the game goes on to the end");
+    }
+
+    @Test
+    void aPlayerWhoLosesTheConnectionRejoinsAndPlaysOn() throws Exception {
+        GameSummary game = online.create(new NewGame("Ada", GameMode.CLASSIC.encode(),
+                List.of(NewGame.Seat.person(), NewGame.Seat.person()), true));
+        Player ada = new Player(8);
+        Player bo = new Player(9);
+        join(game.code(), "Ada", ada);
+        await(ada.welcomed);
+        NetworkClient boClient = join(game.code(), "Bo", bo);
+        await(bo.started);
+        String token = boClient.rejoinToken().orElseThrow();
+
+        boClient.close();
+        assertEquals(SeatKind.AI, ada.seatChanges.poll(10, TimeUnit.SECONDS).get(1).kind(), "a computer stands in");
+
+        Player boAgain = new Player(9);
+        resources.add(online.rejoin(game.code(), token, boAgain));
+        ClientSession<?, ?> resumed = await(boAgain.started);
+        assertEquals(1, resumed.mySeat());
+        assertEquals(List.of(SeatKind.REMOTE, SeatKind.LOCAL_HUMAN), resumed.seats().stream().map(Seat::kind).toList());
+        assertEquals(SeatKind.REMOTE, ada.seatChanges.poll(10, TimeUnit.SECONDS).get(1).kind(), "Bo is back");
+
+        assertTrue(ada.gameOver.await(90, TimeUnit.SECONDS), "the game goes on to the end");
+        assertTrue(boAgain.gameOver.await(10, TimeUnit.SECONDS));
+        ClientSession<?, ?> adaSession = await(ada.started);
+        assertEquals(((GameState) adaSession.state()).players(), ((GameState) resumed.state()).players(),
+                "Bo's copy, rebuilt from the moves so far, kept in step to the end");
+        assertTrue(ada.denials.isEmpty() && boAgain.denials.isEmpty(),
+                "the computer stopped playing Bo's seat: " + ada.denials + " " + boAgain.denials);
+    }
+
+    @Test
+    void aGameWaitsForItsOnlyPlayerToComeBack() throws Exception {
+        GameSummary game = online.create(new NewGame("Ada", GameMode.CLASSIC.encode(),
+                List.of(NewGame.Seat.person(), NewGame.Seat.computerPlayer(Difficulty.EASY)), false));
+        RawConnection ada = new RawConnection();
+        WebSocket socket = HttpClient.newHttpClient().newWebSocketBuilder()
+                .buildAsync(URI.create("ws://localhost:" + port + "/play/" + game.code()), ada)
+                .get(10, TimeUnit.SECONDS);
+        socket.sendText(Protocol.line(Protocol.HELLO, Protocol.VERSION, "Ada"), true);
+        String token = ada.next(Protocol.WELCOME).field(1);
+        ada.next(Protocol.START);
+        socket.abort(); // as a network does: no goodbye
+
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (online.info().players() > 0 && System.nanoTime() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals(0, online.info().players(), "the server noticed the connection is gone");
+        assertEquals(GameSummary.Status.PLAYING, online.game(game.code()).status(), "and kept the game for Ada");
+
+        Player back = new Player(10);
+        resources.add(online.rejoin(game.code(), token, back));
+        await(back.started);
+        assertEquals(0, ((GameState) back.firstState).turnsPlayed(), "it waited for her first move");
+        assertTrue(back.gameOver.await(90, TimeUnit.SECONDS), "and she plays it to the end");
+        assertTrue(back.denials.isEmpty(), back.denials.toString());
+
+        assertThrows(IllegalArgumentException.class, () -> online.rejoin(game.code(), "not a token", back));
+    }
+
+    /** Speaks the protocol by hand, so the test can drop the connection the way a network does. */
+    private static final class RawConnection implements WebSocket.Listener {
+        private final BlockingQueue<String> lines = new LinkedBlockingQueue<>();
+        private final StringBuilder partial = new StringBuilder();
+
+        @Override
+        public CompletionStage<?> onText(WebSocket socket, CharSequence data, boolean last) {
+            partial.append(data);
+            if (last) {
+                partial.toString().lines().forEach(lines::add);
+                partial.setLength(0);
+            }
+            socket.request(1);
+            return null;
+        }
+
+        Protocol.Message next(String command) throws InterruptedException {
+            while (true) {
+                String line = lines.poll(10, TimeUnit.SECONDS);
+                assertTrue(line != null, "expected " + command);
+                Protocol.Message message = Protocol.Message.parse(line);
+                if (message.command().equals(command)) {
+                    return message;
+                }
+            }
+        }
     }
 
     @Test

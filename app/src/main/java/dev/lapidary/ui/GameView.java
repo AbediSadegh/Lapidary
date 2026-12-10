@@ -99,6 +99,8 @@ final class GameView implements SessionListener<GameState, Turn> {
     private final GameSession<GameState, Turn> session;
     private final Runnable onLeave;
     private final Rematch rematch;
+    /** Takes the seat back after the connection to an online game is lost; null for other games. */
+    private final Runnable rejoin;
 
     private final StackPane root = new StackPane();
     private final TableView table;
@@ -122,13 +124,15 @@ final class GameView implements SessionListener<GameState, Turn> {
     private Node overlay;
     private final ChangeListener<Settings> settingsListener;
 
-    GameView(LapidaryApp app, FxSessionBridge<GameState, Turn> bridge, Runnable onLeave, Rematch rematch) {
+    GameView(LapidaryApp app, FxSessionBridge<GameState, Turn> bridge, Runnable onLeave, Rematch rematch,
+             Runnable rejoin) {
         this.app = app;
         this.bridge = bridge;
         this.session = bridge.session();
         this.table = new TableView(session.state());
         this.onLeave = onLeave;
         this.rematch = rematch;
+        this.rejoin = rejoin;
         build();
         bridge.attach(this);
         GameState start = session.state();
@@ -1024,6 +1028,10 @@ final class GameView implements SessionListener<GameState, Turn> {
         if (left || finished) {
             return;
         }
+        if (rejoin != null) {
+            leaveTo(app.askToRejoin(reason) ? rejoin : app::showMenu);
+            return;
+        }
         Alert alert = new Alert(Alert.AlertType.ERROR, reason, ButtonType.OK);
         alert.initOwner(app.stage());
         alert.setHeaderText("The game was interrupted");
@@ -1198,6 +1206,11 @@ final class GameView implements SessionListener<GameState, Turn> {
 
     /** Stops listening, releases the session and returns to the menu. */
     void leave() {
+        leaveTo(app::showMenu);
+    }
+
+    /** Stops listening, releases the session and goes on to the next screen. */
+    private void leaveTo(Runnable next) {
         if (left) {
             return;
         }
@@ -1207,6 +1220,6 @@ final class GameView implements SessionListener<GameState, Turn> {
         panels.forEach(PlayerPanel::dispose);
         bridge.detach();
         onLeave.run();
-        app.showMenu();
+        next.run();
     }
 }
