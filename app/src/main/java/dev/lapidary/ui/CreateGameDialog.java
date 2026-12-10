@@ -57,17 +57,24 @@ final class CreateGameDialog {
     private final GridPane seatsGrid = new GridPane();
     private final List<ComboBox<Choice>> choices = new ArrayList<>();
     private final CheckBox listed = new CheckBox("Show it in the server's list, so anyone can join");
+    private final CheckBox commentary = new CheckBox("Live commentary, written by Claude on the server");
+    private final boolean commentaryOffered;
 
-    private CreateGameDialog(LapidaryApp app) {
+    private CreateGameDialog(LapidaryApp app, boolean commentaryOffered) {
         this.app = app;
+        this.commentaryOffered = commentaryOffered;
         this.picker = new ModePicker(app.lastMode());
         GameMode mode = picker.mode();
         this.count = new Spinner<>(mode.minPlayers(), mode.maxPlayers(), mode.minPlayers());
     }
 
-    /** Asks, and returns the request to send, or empty if the player cancelled. */
-    static Optional<NewGame> show(LapidaryApp app) {
-        return new CreateGameDialog(app).ask();
+    /**
+     * Asks, and returns the request to send, or empty if the player cancelled.
+     *
+     * @param commentaryOffered whether the server can give games live commentary
+     */
+    static Optional<NewGame> show(LapidaryApp app, boolean commentaryOffered) {
+        return new CreateGameDialog(app, commentaryOffered).ask();
     }
 
     private Optional<NewGame> ask() {
@@ -89,6 +96,9 @@ final class CreateGameDialog {
         seatsGrid.setVgap(8);
         showSeats();
         listed.setSelected(true);
+        commentary.setSelected(commentaryOffered);
+        commentary.setVisible(commentaryOffered);
+        commentary.setManaged(commentaryOffered);
 
         Label game = new Label("Game");
         game.getStyleClass().add("settings-section");
@@ -98,7 +108,7 @@ final class CreateGameDialog {
         countRow.setAlignment(Pos.CENTER_LEFT);
         Label note = new Label("The game starts as soon as every seat for a person is taken.");
         note.getStyleClass().add("settings-note");
-        VBox content = new VBox(12, game, picker.view(), players, countRow, seatsGrid, note, listed);
+        VBox content = new VBox(12, game, picker.view(), players, countRow, seatsGrid, note, listed, commentary);
         content.setPrefWidth(560);
         dialog.getDialogPane().setContent(content);
 
@@ -112,7 +122,8 @@ final class CreateGameDialog {
         List<NewGame.Seat> seats = new ArrayList<>();
         seats.add(NewGame.Seat.person());
         choices.forEach(choice -> seats.add(choice.getValue().seat()));
-        return new NewGame(app.playerName(), picker.mode().encode(), seats, listed.isSelected());
+        return new NewGame(app.playerName(), picker.mode().encode(), seats, listed.isSelected(),
+                commentaryOffered && commentary.isSelected());
     }
 
     /** One row per seat, keeping the choices already made. */

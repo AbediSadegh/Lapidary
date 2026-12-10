@@ -97,6 +97,18 @@ final class SettingsDialog {
         grid.add(paceNote, 1, row++);
         check(grid, "Outline cards you can buy", null, s.highlightAffordable(), Settings::withHighlightAffordable);
 
+        section(grid, "Claude assistant");
+        Label assistantNote = new Label(app.assistantReady()
+                ? "Coaches you against the computer and analyses games among friends. Uses "
+                        + app.assistantConfig().model().label() + "."
+                : "Coaches you against the computer and analyses games among friends, with your own Claude API key.");
+        assistantNote.getStyleClass().add("settings-note");
+        assistantNote.setWrapText(true);
+        Button assistantSetup = new Button("Set up the assistant…");
+        assistantSetup.setOnAction(e -> app.showAssistantSettings());
+        grid.add(assistantSetup, 1, row++);
+        grid.add(assistantNote, 1, row++);
+
         section(grid, "Updates");
         check(grid, "Tell me when a new version is out", null, s.checkForUpdates(), Settings::withCheckForUpdates);
         Label updatesNote = new Label("Once a day the game asks GitHub whether a newer release is out. "

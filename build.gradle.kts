@@ -26,7 +26,7 @@ class CoverageFloor(val lines: Int, val branches: Int)
  */
 val coverageFloors = mapOf(
     "engine" to CoverageFloor(lines = 87, branches = 79),
-    "assistant" to CoverageFloor(lines = 0, branches = 0),
+    "assistant" to CoverageFloor(lines = 86, branches = 72),
     "app" to CoverageFloor(lines = 10, branches = 12),
     "server" to CoverageFloor(lines = 87, branches = 73),
 )

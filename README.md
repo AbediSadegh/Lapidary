@@ -4,7 +4,8 @@
 
 A gem-trading, engine-building card game written in Java 27 with JavaFX. Play against computer
 opponents, hot-seat on one screen, over your local network, or online through a Lapidary server
-(Spring Boot 4.2).
+(Spring Boot 4.2). Claude can join in: as your coach against the computer, as the analyst for
+friends sharing a screen, and as the live commentator of online games.
 
 Two games are included, each with its expansions:
 
@@ -36,6 +37,7 @@ sound device the game simply stays silent.
 | Module | What it is |
 |---|---|
 | `engine` | The game without a user interface: rules, computer players, sessions, the network protocol, and the client for online servers. Depends only on Jackson. |
+| `assistant` | Claude as coach, analyst and commentator, on the official Anthropic Java SDK. Used by the desktop game and the server. |
 | `app` | The JavaFX desktop game. |
 | `server` | The Spring Boot online server. |
 
@@ -136,7 +138,25 @@ The HTTP API, used by the game and open to other tools (errors are RFC 9457 prob
 Games are played over a WebSocket at `/play/{code}`, one protocol line per text message: the same
 protocol as LAN games, plus rejoining: each person gets a secret token on joining, and a
 connection that opens with `REJOIN` and that token takes the seat back and receives the game so
-far.
+far. Lines of live commentary arrive as `COMMENT`.
+
+### Live commentary
+
+The server can give its online games a commentator, written by Claude: a line when the game starts,
+when a round begins or someone scores big, and when it ends, in every player's log. It is offered
+when the server has a Claude API key, and each game asks for it when it is created (*Live
+commentary* in the game's *Create a game* dialog, or `"commentary": true` in `POST /api/games`).
+The commentator sees only what every player sees. Each line is a request to the API, billed to the
+server's key: `max-lines` bounds what one game costs, and Claude Haiku 5.5 costs far less than the
+default Claude Opus 5.5.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `lapidary.commentary.api-key` | empty | The Claude API key (`LAPIDARY_COMMENTARY_API_KEY`); empty to use `ANTHROPIC_API_KEY` |
+| `lapidary.commentary.model` | claude-opus-5-5 | `claude-opus-5-5`, `claude-sonnet-5-5` or `claude-haiku-5-5` |
+| `lapidary.commentary.max-lines` | 40 | Lines in one game at most; the last is kept for its end |
+| `lapidary.commentary.min-interval` | 8s | Least time between two lines |
+| `lapidary.commentary.enabled` | true | Turns commentary off even when a key is set |
 
 ## Test
 
@@ -194,6 +214,17 @@ A pull request that changes how releases are built runs the same jobs without pu
   seat while the others play on (if no one else is connected, the game waits for them instead).
   The game offers to **Rejoin**, which takes the seat back and carries on from the current position;
   after a crash or restart, *Play online* offers *Rejoin your game* once you connect to that server.
+- **Claude**: in a game on this computer, a tab beside the log holds Claude. Playing the computer
+  alone, it is your **coach**: *What should I do?* recommends a move, grounded in the best turns
+  the strongest computer player finds, and explains why; *Explain the last turn* and *Teach me*
+  explain what happened and the rules and strategy behind it; ask it anything about the game, and
+  turn on a short tip after each of your turns if you like. With friends sharing the screen it is
+  the **analyst**: who is ahead and why, a review of the last round, and a report when the game
+  ends, for everyone at once. It sees only what you could see: never anyone's face-down cards, nor
+  the decks. Set it up in Settings, *Set up the assistant*: sign in with `ant auth login` (the
+  Anthropic CLI) or paste an API key from console.anthropic.com. Questions are sent to Anthropic
+  and billed to that account; nothing is sent until you ask. Claude Opus 5.5 answers by default;
+  Claude Sonnet 5.5 and Claude Haiku 5.5 are quicker and cost less.
 - **Resume your game**: games on this computer are saved after every move. Leave one, or close
   the program, and the menu offers to resume it exactly where it was. Starting a new game asks
   before replacing it; finished games are removed.
@@ -278,7 +309,8 @@ Start Java with `-Dlapidary.home=<folder>` to keep it elsewhere, for example on 
 | `online` | The online server's API types, server addresses, and `OnlineClient`, which finds, creates and joins games. |
 | `audio` | Synthesized sound: instruments, sound effects, music composed while it plays (`MusicGenerator`), a mixer with volume glides, crossfades and a limiter (`MixBus`), and `AudioEngine`, which plays it all on its own thread through `javax.sound`. |
 | `profile` | Settings, statistics and the saved game, stored where each platform expects. |
-| `server` | `GameRegistry` holds every game; each `GameRoom` runs one, from its lobby to its end; `GameController` is the HTTP API and `PlayHandler` the WebSocket endpoint. |
+| `assistant` | `Claude` reaches the Messages API through the official SDK (cached instructions, effort per role, refusal fallbacks, streaming); `Briefing` writes a game out as text for one seat or for everyone, hiding face-down cards; `Coach`, `Analyst` and `Commentator` are the three roles; the coach's suggestions come from the Hard computer player's ranked turns (`AiPlayer.rankTurns`). `RuleBook` (in `session`) gives the assistant the same rules the players read. |
+| `server` | `GameRegistry` holds every game; each `GameRoom` runs one, from its lobby to its end; `GameController` is the HTTP API and `PlayHandler` the WebSocket endpoint. A `CommentaryDesk` per game writes its commentary on virtual threads, paced and capped. |
 | `ui` | JavaFX screens (`GameView` for the classic game, `DuelView` for the duel) and procedurally drawn cards, gems, tokens, patrons, cities, posts and royals. The table is built once with fixed-size slots that are updated in place and scaled as a whole to the window (`GameLayout`), so nothing shifts while playing; `TurnEffects` (unit tested) works out which pieces moved in a turn and `Effects` flies them across an overlay layer. |
 
 Network play, on the LAN and online, is lockstep: the host sends the game mode and shuffle seed once and then every accepted move;

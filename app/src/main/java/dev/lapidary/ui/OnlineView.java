@@ -61,6 +61,8 @@ final class OnlineView {
 
     /** The server connected to, if any. Only touched on the JavaFX thread. */
     private OnlineClient online;
+    /** What that server said about itself when connected. */
+    private ServerInfo info;
     /** The game being joined, until it starts or the player leaves. Only touched on the JavaFX thread. */
     private Room current;
 
@@ -175,12 +177,13 @@ final class OnlineView {
         updateButtons();
         connect.setDisable(true);
         status.setText("Connecting to " + server + "…");
-        call(candidate::info, info -> {
+        call(candidate::info, answer -> {
             online = candidate;
+            info = answer;
             app.setLastServer(server.toString());
             address.setText(server.toString());
             connect.setDisable(false);
-            status.setText(describe(info));
+            status.setText(describe(answer));
             games.setPlaceholder(new Label("No public games right now. Create one, or join a friend's with its code."));
             refresh();
             refresher.play();
@@ -238,7 +241,7 @@ final class OnlineView {
         if (server == null) {
             return;
         }
-        Optional<NewGame> request = CreateGameDialog.show(app);
+        Optional<NewGame> request = CreateGameDialog.show(app, info != null && info.commentary());
         if (request.isEmpty()) {
             return;
         }
@@ -511,7 +514,8 @@ final class OnlineView {
                 case PLAYING -> "playing";
                 case FINISHED -> "finished";
             };
-            Label detail = new Label(what + "  ·  " + seats + "  ·  " + state);
+            Label detail = new Label(what + "  ·  " + seats + "  ·  " + state
+                    + (game.commentary() ? "  ·  live commentary" : ""));
             detail.getStyleClass().add("online-game-detail");
             VBox box = new VBox(2, heading, detail);
             box.getStyleClass().add("online-game");

@@ -11,6 +11,7 @@ COPY gradle gradle
 # The desktop game's build file is needed to configure the build; its sources are not.
 COPY app/build.gradle.kts app/
 COPY engine engine
+COPY assistant assistant
 COPY server server
 # CI runs the tests; the image only needs the jar.
 RUN --mount=type=cache,target=/root/.gradle \

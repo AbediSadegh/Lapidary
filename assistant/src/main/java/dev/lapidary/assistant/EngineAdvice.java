@@ -44,8 +44,9 @@ final class EngineAdvice {
         for (int i = 0; i < ranked.size(); i++) {
             AiPlayer.RankedTurn option = ranked.get(i);
             String move = String.join(" ", TurnDescriber.describe(g, option.turn(), Rules.apply(g, option.turn())));
-            String rating = i == 0 ? "the strongest"
-                    : String.format(Locale.ROOT, "about %.1f points weaker", (best - option.score()) / POINT);
+            double behind = (best - option.score()) / POINT;
+            String rating = i == 0 ? "the strongest" : behind < 0.05 ? "about as strong"
+                    : String.format(Locale.ROOT, "about %.1f points weaker", behind);
             options.add("Option " + (i + 1) + " (" + rating + "): " + move);
         }
         return options;
