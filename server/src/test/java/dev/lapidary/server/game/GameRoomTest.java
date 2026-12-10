@@ -493,4 +493,23 @@ class GameRoomTest {
             registry.destroy();
         }
     }
+
+    @Test
+    void aGameThatAskedForCommentaryHearsIt() throws Exception {
+        dev.lapidary.assistant.LanguageModel writer = (prompt, onText) -> "Here we go!";
+        dev.lapidary.server.commentary.Commentary commentary = new dev.lapidary.server.commentary.Commentary(writer,
+                dev.lapidary.server.commentary.CommentaryProperties.defaults(), clock, Runnable::run);
+        GameRoom room = GameRoom.create("ABC234", new NewGame("Ada", GameMode.CLASSIC.encode(),
+                List.of(NewGame.Seat.person(), NewGame.Seat.computerPlayer(Difficulty.EASY)), true, true),
+                Duration.ZERO, computers, clock, commentary);
+        assertTrue(room.summary().commentary());
+        FakePeer ada = join(room, "Ada");
+        ada.next(Protocol.START);
+        assertEquals("Here we go!", Protocol.decodeText(ada.next(Protocol.COMMENT).field(0)));
+
+        GameRoom unoffered = GameRoom.create("ABC235", new NewGame("Ada", GameMode.CLASSIC.encode(),
+                List.of(NewGame.Seat.person(), NewGame.Seat.computerPlayer(Difficulty.EASY)), true, true),
+                Duration.ZERO, computers, clock, dev.lapidary.server.commentary.Commentary.none(clock));
+        assertFalse(unoffered.summary().commentary(), "asked for, but the server has no key");
+    }
 }

@@ -3,9 +3,11 @@ package dev.lapidary.server.game;
 import dev.lapidary.online.GameSummary;
 import dev.lapidary.online.NewGame;
 import dev.lapidary.server.LapidaryProperties;
+import dev.lapidary.server.commentary.Commentary;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.DisposableBean;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
@@ -42,7 +44,16 @@ public final class GameRegistry implements DisposableBean {
     private final Map<String, String> creators = new ConcurrentHashMap<>();
     private final SecureRandom random = new SecureRandom();
 
+    private final Commentary commentary;
+
+    /** A registry whose games have no commentary. */
     public GameRegistry(LapidaryProperties properties, Clock clock) {
+        this(properties, clock, Commentary.none(clock));
+    }
+
+    @Autowired
+    public GameRegistry(LapidaryProperties properties, Clock clock, Commentary commentary) {
+        this.commentary = commentary;
         this.properties = properties;
         this.clock = clock;
         this.timeouts = new GameRoom.Timeouts(properties.joinTimeout(), properties.idleTimeout(),
@@ -75,7 +86,7 @@ public final class GameRegistry implements DisposableBean {
             if (open >= properties.maxGamesPerClient()) {
                 throw new TooManyGamesException(properties.maxGamesPerClient());
             }
-            room = GameRoom.create(newCode(), request, properties.computerDelay(), computers, clock);
+            room = GameRoom.create(newCode(), request, properties.computerDelay(), computers, clock, commentary);
             rooms.put(room.code(), room);
             creators.put(room.code(), creator);
         }

@@ -5,6 +5,7 @@ import dev.lapidary.online.GameSummary;
 import dev.lapidary.online.NewGame;
 import dev.lapidary.online.ServerInfo;
 import dev.lapidary.server.LapidaryProperties;
+import dev.lapidary.server.commentary.Commentary;
 import dev.lapidary.server.game.GameRegistry;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.ObjectProvider;
@@ -30,10 +31,13 @@ class GameController {
 
     private final GameRegistry games;
     private final LapidaryProperties properties;
+    private final Commentary commentary;
     private final String version;
 
-    GameController(GameRegistry games, LapidaryProperties properties, ObjectProvider<BuildProperties> build) {
+    GameController(GameRegistry games, LapidaryProperties properties, Commentary commentary,
+                   ObjectProvider<BuildProperties> build) {
         this.games = games;
+        this.commentary = commentary;
         this.properties = properties;
         BuildProperties info = build.getIfAvailable();
         this.version = info != null && info.getVersion() != null ? info.getVersion() : "development";
@@ -41,7 +45,8 @@ class GameController {
 
     @GetMapping("/info")
     ServerInfo info() {
-        return new ServerInfo(properties.name(), version, Protocol.VERSION, games.games(), games.people());
+        return new ServerInfo(properties.name(), version, Protocol.VERSION, games.games(), games.people(),
+                commentary.available());
     }
 
     @GetMapping("/games")

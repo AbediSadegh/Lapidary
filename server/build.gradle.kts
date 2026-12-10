@@ -11,6 +11,7 @@ plugins {
 dependencies {
     implementation(platform(SpringBootPlugin.BOM_COORDINATES))
     implementation(project(":engine"))
+    implementation(project(":assistant"))
     implementation(libs.spring.boot.starter.webmvc)
     implementation(libs.spring.boot.starter.websocket)
     implementation(libs.spring.boot.starter.actuator)
