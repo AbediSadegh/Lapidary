@@ -43,7 +43,20 @@ jobs:
           add-job-summary: on-failure
 
       - name: Build and test
+        # Includes the coverage check: each module's tests must cover at least its floor.
         run: ./gradlew build
+
+      - name: Summarise test coverage
+        if: matrix.os == 'ubuntu-latest'
+        run: ./gradlew coverageSummary
+
+      - name: Keep the coverage report
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report
+          path: '*/build/reports/jacoco/test/html/'
+          retention-days: 14
 
       - name: Keep the test reports
         if: failure()

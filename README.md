@@ -142,10 +142,22 @@ protocol as LAN games.
 ./gradlew test
 ```
 
+`./gradlew check` (part of `build`) also measures test coverage with JaCoCo and fails if a module's
+tests cover fewer lines or branches than its floor in `build.gradle.kts`. The floors sit a little
+below today's coverage; raise them as tests are added. To see the figures:
+
+```bash
+./gradlew coverageSummary
+```
+
+The full report for each module, line by line, is in `<module>/build/reports/jacoco/test/html`.
+CI adds the summary to every run and keeps the reports as the `coverage-report` artifact.
+
 ## Continuous integration and releases
 
 GitHub Actions builds and tests every pull request and every commit to `main` on Linux, Windows
-and macOS, and checks that the server image builds and answers (`.github/workflows/ci.yml`).
+and macOS, checks test coverage, and checks that the server image builds and answers
+(`.github/workflows/ci.yml`).
 Dependabot proposes library, action and base image updates weekly.
 
 To release, set the new version in `build.gradle.kts`, merge it, then tag that commit:

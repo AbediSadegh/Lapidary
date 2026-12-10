@@ -2,6 +2,7 @@
 javafx = "27"           # with a platform classifier, see app/build.gradle.kts
 jackson = "3.1.8"        # the version Spring Boot manages, so the app and the server agree
 junit = "6.1.3"
+jacoco = "0.8.16"        # test coverage; a new Java release usually needs a new JaCoCo
 spring-boot = "4.2.0"
 
 [libraries]
@@ -9,6 +10,8 @@ jackson-databind = { module = "tools.jackson.core:jackson-databind", version.ref
 junit-bom = { module = "org.junit:junit-bom", version.ref = "junit" }
 junit-jupiter = { module = "org.junit.jupiter:junit-jupiter" }
 junit-platform-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+# Not a dependency: the build runs JaCoCo as a tool. Listed so Dependabot keeps its version current.
+jacoco-agent = { module = "org.jacoco:org.jacoco.agent", version.ref = "jacoco" }
 spring-boot-starter-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
 spring-boot-starter-websocket = { module = "org.springframework.boot:spring-boot-starter-websocket" }
 spring-boot-starter-actuator = { module = "org.springframework.boot:spring-boot-starter-actuator" }
