@@ -17,4 +17,4 @@ dependencyResolutionManagement {
 // engine: rules, computer players, sessions and networking, shared by the other two
 // app:    the JavaFX desktop game
 // server: the Spring Boot server for playing online
-include("engine", "app", "server")
+include("engine", "assistant", "app", "server")
