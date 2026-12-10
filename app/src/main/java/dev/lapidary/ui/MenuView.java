@@ -3,8 +3,11 @@ package dev.lapidary.ui;
 import dev.lapidary.core.Gem;
 import dev.lapidary.session.SavedGame;
 import dev.lapidary.session.Seat;
+import dev.lapidary.update.Release;
 import javafx.animation.AnimationTimer;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
+import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -14,6 +17,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -88,7 +92,8 @@ final class MenuView {
         HBox small = new HBox(10, settings, statistics, quit);
         small.setAlignment(Pos.CENTER);
 
-        VBox card = new VBox(14, gems, title, subtitle, nameBox, resume, local, online, host, join, rules, small);
+        VBox card = new VBox(14, updateNotice(), gems, title, subtitle, nameBox, resume, local, online, host, join,
+                rules, small);
         card.setAlignment(Pos.CENTER);
         card.getStyleClass().add("menu-card");
         card.setPadding(new Insets(36, 56, 36, 56));
@@ -107,6 +112,30 @@ final class MenuView {
             }
         });
         return root;
+    }
+
+    /** Tells the player a newer version is out, with a way to get it; hidden otherwise. */
+    private Node updateNotice() {
+        ReadOnlyObjectProperty<Release> notice = app.updateNoticeProperty();
+        Label headline = new Label();
+        headline.textProperty().bind(Bindings.createStringBinding(
+                () -> notice.get() == null ? "" : "Lapidary " + notice.get().version() + " is out", notice));
+        headline.getStyleClass().add("update-title");
+        Label detail = new Label(LapidaryApp.ownVersion().map(v -> "You have " + v).orElse(""));
+        detail.getStyleClass().add("update-detail");
+        Button download = new Button("Download");
+        download.getStyleClass().add("primary");
+        download.setOnAction(e -> Optional.ofNullable(notice.get()).ifPresent(app::openRelease));
+        Button skip = new Button("Skip this version");
+        skip.setOnAction(e -> Optional.ofNullable(notice.get()).ifPresent(app::setAsideRelease));
+        Region space = new Region();
+        HBox.setHgrow(space, Priority.ALWAYS);
+        HBox box = new HBox(10, Theme.gem(Gem.GOLD, 24), new VBox(1, headline, detail), space, download, skip);
+        box.setAlignment(Pos.CENTER_LEFT);
+        box.getStyleClass().add("update-notice");
+        box.visibleProperty().bind(notice.isNotNull());
+        box.managedProperty().bind(box.visibleProperty());
+        return box;
     }
 
     /** When a game was saved, in everyday words: "saved today at 14:32". */

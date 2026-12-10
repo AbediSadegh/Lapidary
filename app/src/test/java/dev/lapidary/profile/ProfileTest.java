@@ -9,16 +9,23 @@ import dev.lapidary.session.GameMode;
 import dev.lapidary.session.GameMode.Family;
 import dev.lapidary.session.SavedGame;
 import dev.lapidary.session.Seat;
+import dev.lapidary.update.Release;
+import dev.lapidary.update.Version;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.prefs.AbstractPreferences;
 import java.util.prefs.Preferences;
 import java.util.stream.Stream;
@@ -95,7 +102,7 @@ class ProfileTest {
         Settings changed = Settings.DEFAULTS.withMasterVolume(0.3).withMusicVolume(0).withEffectsVolume(1)
                 .withMuted(true).withFullScreen(true).withAnimations(Animations.OFF)
                 .withTableColor(TableColor.ONYX).withComputerPace(ComputerPace.INSTANT)
-                .withHighlightAffordable(false);
+                .withHighlightAffordable(false).withCheckForUpdates(false);
         new SettingsStore(node).save(changed);
         assertEquals(changed, new SettingsStore(node).load());
     }
@@ -206,5 +213,72 @@ class ProfileTest {
     private static SavedGame game(String progress) {
         return new SavedGame(GameMode.CLASSIC, List.of(Seat.human("Ada"), Seat.ai("Beryl", Difficulty.HARD)), 5,
                 List.of(), Instant.parse("2026-12-10T09:00:00Z"), progress);
+    }
+
+    // ------------------------------------------------------------------ new versions
+
+    private static Version version(String text) {
+        return Version.parse(text).orElseThrow();
+    }
+
+    private static Release release(String version) {
+        return new Release(version(version),
+                URI.create("https://github.com/AbediSadegh/Lapidary/releases/tag/v" + version));
+    }
+
+    @Test
+    void theGameAsksAboutNewVersionsAtMostOnceADay() {
+        Preferences node = memory();
+        Instant start = Instant.parse("2026-12-01T09:00:00Z");
+        UpdateCheck fresh = new UpdateCheck(node, version("1.2.0"), Clock.fixed(start, ZoneOffset.UTC));
+        assertTrue(fresh.due(), "never asked before");
+        fresh.record(Optional.empty());
+        assertFalse(fresh.due());
+
+        UpdateCheck evening = new UpdateCheck(node, version("1.2.0"),
+                Clock.fixed(start.plus(Duration.ofHours(23)), ZoneOffset.UTC));
+        assertFalse(evening.due(), "asked less than a day ago");
+        UpdateCheck nextDay = new UpdateCheck(node, version("1.2.0"),
+                Clock.fixed(start.plus(UpdateCheck.INTERVAL), ZoneOffset.UTC));
+        assertTrue(nextDay.due());
+        UpdateCheck turnedBack = new UpdateCheck(node, version("1.2.0"),
+                Clock.fixed(start.minus(Duration.ofDays(3)), ZoneOffset.UTC));
+        assertTrue(turnedBack.due(), "a clock turned back does not silence the check for days");
+    }
+
+    @Test
+    void onlyNewerReleasesAreShownUntilSetAside() {
+        Preferences node = memory();
+        Clock clock = Clock.fixed(Instant.parse("2026-12-01T09:00:00Z"), ZoneOffset.UTC);
+        UpdateCheck check = new UpdateCheck(node, version("1.2.0"), clock);
+        assertEquals(Optional.empty(), check.notice(), "nothing heard yet");
+
+        check.record(Optional.of(release("1.2.0")));
+        assertEquals(Optional.empty(), check.notice(), "this copy is the latest");
+
+        check.record(Optional.of(release("1.3.0")));
+        assertEquals(Optional.of(release("1.3.0")), check.notice());
+        assertEquals(Optional.of(release("1.3.0")), new UpdateCheck(node, version("1.2.0"), clock).notice(),
+                "the answer is remembered between runs");
+        assertEquals(Optional.empty(), new UpdateCheck(node, version("1.3.0"), clock).notice(),
+                "the player has updated");
+
+        check.setAside(release("1.3.0"));
+        assertEquals(Optional.empty(), check.notice(), "set aside");
+        check.record(Optional.of(release("1.3.1")));
+        assertEquals(Optional.of(release("1.3.1")), check.notice(), "a newer release is shown again");
+
+        check.record(Optional.empty());
+        assertEquals(Optional.empty(), check.notice(), "the release was withdrawn");
+    }
+
+    @Test
+    void onlySecurePagesAreOffered() {
+        Preferences node = memory();
+        UpdateCheck check = new UpdateCheck(node, version("1.2.0"), Clock.systemUTC());
+        check.record(Optional.of(new Release(version("9.0"), URI.create("http://example.com/lapidary"))));
+        assertEquals(Optional.empty(), check.notice());
+        node.put("latestPage", "not a page at all");
+        assertEquals(Optional.empty(), check.notice());
     }
 }

@@ -9,6 +9,7 @@ import dev.lapidary.profile.Settings;
 import dev.lapidary.profile.SettingsStore;
 import dev.lapidary.profile.Statistics;
 import dev.lapidary.profile.StatisticsStore;
+import dev.lapidary.profile.UpdateCheck;
 import dev.lapidary.session.AutoSaver;
 import dev.lapidary.session.GameMode;
 import dev.lapidary.session.GameSession;
@@ -19,6 +20,9 @@ import dev.lapidary.session.SavedGame;
 import dev.lapidary.session.Seat;
 import dev.lapidary.session.SeatKind;
 import dev.lapidary.session.SessionListener;
+import dev.lapidary.update.Release;
+import dev.lapidary.update.ReleaseFeed;
+import dev.lapidary.update.Version;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.beans.property.ObjectProperty;
@@ -38,6 +42,8 @@ import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 
+import java.io.IOException;
+import java.lang.module.ModuleDescriptor;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.List;
@@ -64,12 +70,17 @@ public final class LapidaryApp extends Application {
     private static final String PREF_HOST = "lastHost";
     private static final String PREF_SERVER = "lastServer";
     private static final String PREF_MODE = "lastMode";
+    /** The GitHub repository releases are published in; the game tells its player about newer ones. */
+    private static final String RELEASES = "AbediSadegh/Lapidary";
 
     private final Preferences preferences = Preferences.userNodeForPackage(LapidaryApp.class);
     private final SettingsStore settingsStore = SettingsStore.standard();
     private final StatisticsStore statisticsStore = StatisticsStore.standard();
     private final SaveSlot saveSlot = SaveSlot.standard();
     private final ObjectProperty<Settings> settings = new SimpleObjectProperty<>(Settings.DEFAULTS);
+    private final ObjectProperty<Release> updateNotice = new SimpleObjectProperty<>();
+    /** Null for a copy that does not know its own version, such as one started from an IDE. */
+    private UpdateCheck updates;
     private AudioEngine audio = AudioEngine.silent();
     private Stage stage;
     private Scene scene;
@@ -82,6 +93,7 @@ public final class LapidaryApp extends Application {
     public void start(Stage primaryStage) {
         this.stage = primaryStage;
         settings.set(settingsStore.load());
+        updates = ownVersion().map(UpdateCheck::standard).orElse(null);
         audio = AudioEngine.start();
         applyAudio(settings.get());
 
@@ -108,10 +120,18 @@ public final class LapidaryApp extends Application {
                 updateSettings(s -> s.withFullScreen(now));
             }
         });
-        settings.addListener((obs, old, now) -> applySettings(now));
+        settings.addListener((obs, old, now) -> {
+            applySettings(now);
+            if (now.checkForUpdates() != old.checkForUpdates()) {
+                refreshUpdateNotice();
+                checkForUpdates();
+            }
+        });
+        refreshUpdateNotice();
         showMenu();
         stage.show();
         stage.setFullScreen(settings.get().fullScreen());
+        checkForUpdates();
     }
 
     @Override
@@ -226,6 +246,59 @@ public final class LapidaryApp extends Application {
 
     void setLastMode(GameMode mode) {
         preferences.put(PREF_MODE, mode.encode());
+    }
+
+    // ------------------------------------------------------------------ new versions
+
+    /** This copy's version, recorded in its module when it was built. */
+    static Optional<Version> ownVersion() {
+        ModuleDescriptor descriptor = LapidaryApp.class.getModule().getDescriptor();
+        return descriptor == null ? Optional.empty() : descriptor.rawVersion().flatMap(Version::parse);
+    }
+
+    /** A newer release to tell the player about, or null. */
+    ReadOnlyObjectProperty<Release> updateNoticeProperty() {
+        return updateNotice;
+    }
+
+    /** Opens a release's download page in the player's browser. */
+    void openRelease(Release release) {
+        getHostServices().showDocument(release.page().toString());
+    }
+
+    /** Stops telling the player about a release; they hear about the next one. */
+    void setAsideRelease(Release release) {
+        if (updates != null) {
+            updates.setAside(release);
+        }
+        refreshUpdateNotice();
+    }
+
+    /**
+     * Asks GitHub for the latest release in the background, if the player allows it and a day has
+     * passed since the last answer. Being offline is not an error: the next start asks again.
+     */
+    private void checkForUpdates() {
+        UpdateCheck check = updates;
+        if (check == null || !settings.get().checkForUpdates() || !check.due()) {
+            return;
+        }
+        Thread.ofVirtual().name("lapidary-update-check").start(() -> {
+            try {
+                Optional<Release> latest = ReleaseFeed.github(RELEASES, check.current()).latest();
+                Platform.runLater(() -> {
+                    check.record(latest);
+                    refreshUpdateNotice();
+                });
+            } catch (IOException e) {
+                LOG.log(Level.FINE, "Could not find out whether a new version is out", e);
+            }
+        });
+    }
+
+    private void refreshUpdateNotice() {
+        boolean wanted = updates != null && settings.get().checkForUpdates();
+        updateNotice.set(wanted ? updates.notice().orElse(null) : null);
     }
 
     // ------------------------------------------------------------------ screens

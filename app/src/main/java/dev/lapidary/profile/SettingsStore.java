@@ -23,6 +23,7 @@ public final class SettingsStore {
     private static final String TABLE_COLOR = "tableColor";
     private static final String COMPUTER_PACE = "computerPace";
     private static final String HIGHLIGHT = "highlightAffordable";
+    private static final String CHECK_FOR_UPDATES = "checkForUpdates";
 
     private final Preferences node;
 
@@ -46,7 +47,8 @@ public final class SettingsStore {
                 named(Animations.class, node.get(ANIMATIONS, null), d.animations()),
                 named(TableColor.class, node.get(TABLE_COLOR, null), d.tableColor()),
                 named(ComputerPace.class, node.get(COMPUTER_PACE, null), d.computerPace()),
-                node.getBoolean(HIGHLIGHT, d.highlightAffordable()));
+                node.getBoolean(HIGHLIGHT, d.highlightAffordable()),
+                node.getBoolean(CHECK_FOR_UPDATES, d.checkForUpdates()));
     }
 
     public void save(Settings settings) {
@@ -59,6 +61,7 @@ public final class SettingsStore {
         node.put(TABLE_COLOR, settings.tableColor().name());
         node.put(COMPUTER_PACE, settings.computerPace().name());
         node.putBoolean(HIGHLIGHT, settings.highlightAffordable());
+        node.putBoolean(CHECK_FOR_UPDATES, settings.checkForUpdates());
     }
 
     private static <E extends Enum<E>> E named(Class<E> type, String name, E fallback) {

@@ -97,6 +97,14 @@ final class SettingsDialog {
         grid.add(paceNote, 1, row++);
         check(grid, "Outline cards you can buy", null, s.highlightAffordable(), Settings::withHighlightAffordable);
 
+        section(grid, "Updates");
+        check(grid, "Tell me when a new version is out", null, s.checkForUpdates(), Settings::withCheckForUpdates);
+        Label updatesNote = new Label("Once a day the game asks GitHub whether a newer release is out. "
+                + "Nothing else is sent.");
+        updatesNote.getStyleClass().add("settings-note");
+        updatesNote.setWrapText(true);
+        grid.add(updatesNote, 1, row++);
+
         ButtonType reset = new ButtonType("Reset to defaults", ButtonBar.ButtonData.LEFT);
         dialog.getDialogPane().getButtonTypes().addAll(reset, ButtonType.CLOSE);
         Button resetButton = (Button) dialog.getDialogPane().lookupButton(reset);
