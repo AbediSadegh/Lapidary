@@ -16,11 +16,14 @@ import dev.lapidary.session.Rulesets;
 import dev.lapidary.session.Seat;
 import dev.lapidary.session.SessionListener;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -33,6 +36,10 @@ import java.util.concurrent.ScheduledExecutorService;
  * like a LAN host: the authoritative {@link LocalSession} checks every move, plays the computer
  * seats and its moves are relayed to every player.
  *
+ * <p>Each person gets a secret token on joining. If their connection drops, a computer plays their
+ * seat while others play on, or the game waits for them if no one else is connected; with the token
+ * they take the seat back and are brought up to date.
+ *
  * <p>Lines are relayed through {@link #seated}, which is read without this room's lock, because the
  * session reports moves while holding its own lock and the room calls into the session while
  * holding the room's: taking both in the other order would deadlock.
@@ -42,6 +49,7 @@ public final class GameRoom {
     static final int MAX_NAME = 20;
     static final int MAX_CHAT = 300;
     private static final String[] COMPUTER_NAMES = {"Agate", "Beryl", "Citrine", "Jasper"};
+    private static final SecureRandom TOKENS = new SecureRandom();
 
     /** The limits a room enforces on its own; see {@link dev.lapidary.server.LapidaryProperties}. */
     record Timeouts(Duration join, Duration idle, Duration finished) {
@@ -69,6 +77,8 @@ public final class GameRoom {
         SeatKind kind;
         String name;
         Difficulty difficulty;
+        /** Given to the person who took the seat, to take it back after losing the connection. */
+        String token;
 
         Slot(SeatKind kind, String name, Difficulty difficulty) {
             this.kind = kind;
@@ -176,10 +186,11 @@ public final class GameRoom {
         lastActivity = clock.instant();
         Integer seat = seated.get(peer);
         if (seat == null) {
-            if (!message.command().equals(Protocol.HELLO)) {
-                throw new ProtocolException("Expected HELLO");
+            switch (message.command()) {
+                case Protocol.HELLO -> join(peer, message);
+                case Protocol.REJOIN -> rejoin(peer, message);
+                default -> throw new ProtocolException("Expected HELLO or REJOIN");
             }
-            join(peer, message);
             return;
         }
         switch (message.command()) {
@@ -189,36 +200,44 @@ public final class GameRoom {
         }
     }
 
-    /** A connection closed: frees the seat in the lobby, or hands it to a computer mid-game. */
-    public void left(Peer peer) {
+    /**
+     * A connection closed. In the lobby its seat is freed. Mid-game a computer plays the seat while
+     * others play on; if no one else is connected the game waits for the player instead, unless they
+     * left on purpose, which ends it. Either way they can take the seat back with their token.
+     *
+     * @param deliberately whether the player closed the connection, rather than losing it
+     */
+    public void left(Peer peer, boolean deliberately) {
         Integer seat = seated.remove(peer);
         if (seat == null) {
             return;
         }
         String name;
-        LocalSession<?, ?> game;
-        boolean nobodyLeft;
+        boolean inLobby;
+        boolean end;
         synchronized (this) {
             Slot slot = slots.get(seat);
             name = slot.name;
-            game = session;
-            nobodyLeft = seated.isEmpty();
-            if (game == null) {
+            inLobby = session == null;
+            boolean nobodyLeft = seated.isEmpty();
+            end = nobodyLeft && status != Status.FINISHED && (inLobby || deliberately);
+            if (inLobby) {
                 slot.kind = SeatKind.OPEN;
                 slot.name = "";
+                slot.token = null;
                 broadcastLobby();
-            } else if (status == Status.PLAYING) {
+            } else if (status == Status.PLAYING && !nobodyLeft) {
+                // Under the lock, so a player rejoining cannot slip in between and lose the seat again.
                 slot.kind = SeatKind.COMPUTER;
                 slot.difficulty = Difficulty.NORMAL;
+                broadcast(Protocol.line(Protocol.REPLACED, seat));
+                session.replaceWithAi(seat, Difficulty.NORMAL);
             }
         }
-        if (nobodyLeft && status != Status.FINISHED) {
+        if (end) {
             close("Everyone left.");
-        } else if (game == null) {
+        } else if (inLobby) {
             broadcastChat("", name + " left.");
-        } else if (status == Status.PLAYING) {
-            broadcast(Protocol.line(Protocol.REPLACED, seat));
-            game.replaceWithAi(seat, Difficulty.NORMAL);
         }
     }
 
@@ -244,8 +263,9 @@ public final class GameRoom {
             Slot slot = slots.get(open);
             slot.kind = SeatKind.PERSON;
             slot.name = name;
+            slot.token = newToken();
             seated.put(peer, open);
-            peer.send(Protocol.line(Protocol.WELCOME, open));
+            peer.send(Protocol.line(Protocol.WELCOME, open, slot.token));
             broadcastLobby();
             full = firstOpenSeat() < 0;
         }
@@ -253,6 +273,69 @@ public final class GameRoom {
         if (full) {
             start();
         }
+    }
+
+    /**
+     * Gives a player their seat back, with the token they were given on joining: a computer that
+     * took it over stops, and a connection still holding it, which the network silently dropped,
+     * is closed. The player gets the game so far and plays on.
+     */
+    private void rejoin(Peer peer, Message message) {
+        if (!Protocol.VERSION.equals(message.field(0))) {
+            reject(peer, "This server runs " + Protocol.VERSION + "; update Lapidary to play here.");
+            return;
+        }
+        String token = message.field(1);
+        Peer previous;
+        synchronized (this) {
+            if (closed) {
+                reject(peer, "The game has ended.");
+                return;
+            }
+            int seat = seatWithToken(token);
+            if (seat < 0) {
+                reject(peer, "There is no seat in this game for you to take back.");
+                return;
+            }
+            if (session == null) {
+                reject(peer, "The game has not started yet: join it again.");
+                return;
+            }
+            Slot slot = slots.get(seat);
+            boolean computerPlaying = slot.kind == SeatKind.COMPUTER;
+            slot.kind = SeatKind.PERSON;
+            previous = peerAt(seat);
+            if (previous != null) {
+                seated.remove(previous);
+            }
+            catchUp(session, peer, seat, computerPlaying);
+        }
+        if (previous != null) {
+            previous.close("You rejoined the game from another connection.");
+        }
+    }
+
+    /**
+     * Sends a returning player the game so far and seats them, while the session's lock keeps any
+     * move from coming in between. Everyone else hears they are back first.
+     */
+    private <S, M> void catchUp(LocalSession<S, M> game, Peer peer, int seat, boolean computerPlaying) {
+        Ruleset<S, M> ruleset = game.ruleset();
+        List<String> names = slots.stream().map(slot -> slot.name).toList();
+        String seats = describeSeats();
+        game.returnToPlayer(seat, history -> {
+            if (computerPlaying) {
+                broadcast(Protocol.line(Protocol.RETURNED, seat));
+            }
+            peer.send(Protocol.line(Protocol.RESUME, history.size(), game.seed(), seat, mode.encode(), seats));
+            // TURN names the seat that moved, which only replaying the game tells.
+            S state = ruleset.newGame(names, game.seed());
+            for (M move : history) {
+                peer.send(Protocol.line(Protocol.TURN, ruleset.currentPlayer(state), ruleset.encode(move)));
+                state = ruleset.apply(state, move);
+            }
+            seated.put(peer, seat);
+        });
     }
 
     private void playTurn(Peer peer, int seat, Message message) {
@@ -304,17 +387,14 @@ public final class GameRoom {
             return;
         }
         List<Seat> seats = new ArrayList<>();
-        List<String> described = new ArrayList<>();
         for (Slot slot : slots) {
-            boolean computer = slot.kind == SeatKind.COMPUTER;
-            seats.add(computer ? Seat.ai(slot.name, slot.difficulty) : Seat.remote(slot.name));
-            described.add(Protocol.encodeText(slot.name) + ":" + Protocol.seatKind(computer ? slot.difficulty : null));
+            seats.add(slot.kind == SeatKind.COMPUTER ? Seat.ai(slot.name, slot.difficulty) : Seat.remote(slot.name));
         }
         long seed = new SecureRandom().nextLong();
         LocalSession<?, ?> started = create(Rulesets.of(mode), seats, seed);
         session = started;
         status = Status.PLAYING;
-        String names = String.join(" ", described);
+        String names = describeSeats();
         seated.forEach((peer, seat) -> peer.send(Protocol.line(Protocol.START, seed, seat, mode.encode(), names)));
         // Safe under the room's lock: the session's listeners never take it.
         started.start();
@@ -435,6 +515,45 @@ public final class GameRoom {
     private void reject(Peer peer, String reason) {
         peer.send(Protocol.line(Protocol.REJECT, Protocol.encodeText(reason)));
         peer.close(reason);
+    }
+
+    /** Every seat as START and RESUME describe it: its name, and whether a person or a computer plays it. */
+    private String describeSeats() {
+        List<String> described = new ArrayList<>();
+        for (Slot slot : slots) {
+            boolean computer = slot.kind == SeatKind.COMPUTER;
+            described.add(Protocol.encodeText(slot.name) + ":" + Protocol.seatKind(computer ? slot.difficulty : null));
+        }
+        return String.join(" ", described);
+    }
+
+    private static String newToken() {
+        byte[] bytes = new byte[18];
+        TOKENS.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /** The seat a token was given for, or -1. Compared in constant time, so timing reveals nothing. */
+    private int seatWithToken(String token) {
+        byte[] given = token.getBytes(StandardCharsets.UTF_8);
+        int found = -1;
+        for (int i = 0; i < slots.size(); i++) {
+            String own = slots.get(i).token;
+            if (own != null && MessageDigest.isEqual(own.getBytes(StandardCharsets.UTF_8), given)) {
+                found = i;
+            }
+        }
+        return found;
+    }
+
+    /** The connection holding a seat, if any. */
+    private Peer peerAt(int seat) {
+        for (Map.Entry<Peer, Integer> entry : seated.entrySet()) {
+            if (entry.getValue() == seat) {
+                return entry.getKey();
+            }
+        }
+        return null;
     }
 
     private int firstOpenSeat() {

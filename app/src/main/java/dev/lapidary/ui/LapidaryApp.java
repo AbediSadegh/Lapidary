@@ -4,6 +4,7 @@ import dev.lapidary.ai.Difficulty;
 import dev.lapidary.audio.AudioEngine;
 import dev.lapidary.audio.MusicTheme;
 import dev.lapidary.audio.SoundEffect;
+import dev.lapidary.online.OnlineClient;
 import dev.lapidary.profile.SaveSlot;
 import dev.lapidary.profile.Settings;
 import dev.lapidary.profile.SettingsStore;
@@ -28,6 +29,7 @@ import javafx.event.ActionEvent;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
+import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonBase;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.TextInputControl;
@@ -64,6 +66,11 @@ public final class LapidaryApp extends Application {
     private static final String PREF_HOST = "lastHost";
     private static final String PREF_SERVER = "lastServer";
     private static final String PREF_MODE = "lastMode";
+    private static final String PREF_ONLINE_SEAT = "lastOnlineSeat";
+
+    /** A seat in an online game the player can take back: the server's address, the game's code, the token. */
+    record OnlineSeat(String server, String code, String token) {
+    }
 
     private final Preferences preferences = Preferences.userNodeForPackage(LapidaryApp.class);
     private final SettingsStore settingsStore = SettingsStore.standard();
@@ -228,6 +235,20 @@ public final class LapidaryApp extends Application {
         preferences.put(PREF_MODE, mode.encode());
     }
 
+    /** The online game the player last sat down in, which they may take back after a crash or restart. */
+    Optional<OnlineSeat> lastOnlineSeat() {
+        String[] parts = preferences.get(PREF_ONLINE_SEAT, "").split("\n");
+        return parts.length == 3 ? Optional.of(new OnlineSeat(parts[0], parts[1], parts[2])) : Optional.empty();
+    }
+
+    void setLastOnlineSeat(OnlineSeat seat) {
+        preferences.put(PREF_ONLINE_SEAT, String.join("\n", seat.server(), seat.code(), seat.token()));
+    }
+
+    void forgetLastOnlineSeat() {
+        preferences.remove(PREF_ONLINE_SEAT);
+    }
+
     // ------------------------------------------------------------------ screens
 
     void showMenu() {
@@ -254,6 +275,27 @@ public final class LapidaryApp extends Application {
     void showOnline() {
         runCleanup();
         setContent(new OnlineView(this).view(), MusicTheme.MENU);
+    }
+
+    /** Reconnects to an online game whose connection was lost, to take the player's seat back. */
+    void rejoinOnline(OnlineClient server, String code, String token) {
+        runCleanup();
+        setContent(new OnlineView(this).rejoinView(server, code, token), MusicTheme.MENU);
+    }
+
+    /**
+     * Tells the player the connection to an online game was lost and asks whether to rejoin.
+     *
+     * @return whether they chose to
+     */
+    boolean askToRejoin(String reason) {
+        ButtonType rejoin = new ButtonType("Rejoin", ButtonBar.ButtonData.OK_DONE);
+        ButtonType leave = new ButtonType("Leave the game", ButtonBar.ButtonData.CANCEL_CLOSE);
+        Alert alert = new Alert(Alert.AlertType.WARNING, reason + "\n\nRejoin to take your seat back and carry on "
+                + "where you left off. Until you do, a computer player may play it for you.", rejoin, leave);
+        alert.initOwner(stage);
+        alert.setHeaderText("The connection to the server was lost");
+        return alert.showAndWait().filter(button -> button == rejoin).isPresent();
     }
 
     void showSettings() {
@@ -342,6 +384,15 @@ public final class LapidaryApp extends Application {
 
     /** Shows a running game. The bridge must already be subscribed to the session. */
     void showGame(FxSessionBridge<?, ?> bridge, Runnable release, GameView.Rematch rematch) {
+        showGame(bridge, release, rematch, null);
+    }
+
+    /**
+     * Shows a running game. The bridge must already be subscribed to the session.
+     *
+     * @param rejoin offered when the connection to an online game is lost; null for other games
+     */
+    void showGame(FxSessionBridge<?, ?> bridge, Runnable release, GameView.Rematch rematch, Runnable rejoin) {
         GameSession<?, ?> session = bridge.session();
         SessionListener<?, ?> recorder = recordResults(session);
         runningLocal = session instanceof LocalSession<?, ?> local ? local : null;
@@ -353,8 +404,8 @@ public final class LapidaryApp extends Application {
             release.run();
         };
         Parent view = switch (session.ruleset().mode().family()) {
-            case CLASSIC -> new GameView(this, cast(bridge), onLeave, rematch).view();
-            case DUEL -> new DuelView(this, cast(bridge), onLeave, rematch).view();
+            case CLASSIC -> new GameView(this, cast(bridge), onLeave, rematch, rejoin).view();
+            case DUEL -> new DuelView(this, cast(bridge), onLeave, rematch, rejoin).view();
         };
         stage.setTitle(session.ruleset().mode().describe());
         cleanup = () -> {

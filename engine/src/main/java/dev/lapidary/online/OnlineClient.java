@@ -89,11 +89,25 @@ public final class OnlineClient {
      * @throws OnlineException with status 400 if the code cannot be a game code
      */
     public NetworkClient join(String code, String playerName, NetworkClient.Listener listener) throws IOException {
+        return NetworkClient.connect(http, address.play(checkedCode(code)), playerName, listener);
+    }
+
+    /**
+     * Takes back a seat in a running game after losing the connection, with the token the server
+     * gave on joining; see {@link NetworkClient#rejoin}.
+     *
+     * @throws OnlineException with status 400 if the code cannot be a game code
+     */
+    public NetworkClient rejoin(String code, String token, NetworkClient.Listener listener) throws IOException {
+        return NetworkClient.rejoin(http, address.play(checkedCode(code)), token, listener);
+    }
+
+    private static String checkedCode(String code) throws OnlineException {
         String normalised = normalise(code);
         if (!GAME_CODE.matcher(normalised).matches()) {
             throw new OnlineException(400, "A game code has only letters and digits, like K7MP2Q.");
         }
-        return NetworkClient.connect(http, address.play(normalised), playerName, listener);
+        return normalised;
     }
 
     /** Codes are shown in capitals and typed any way. */

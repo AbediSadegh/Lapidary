@@ -223,7 +223,7 @@ class GameRoomTest {
         FakePeer ada = join(room, "Ada");
         FakePeer bo = join(room, "Bo");
         bo.next(Protocol.WELCOME);
-        room.left(bo);
+        room.left(bo, false);
         String left;
         do {
             left = chat(ada.next(Protocol.CHAT));
@@ -241,7 +241,7 @@ class GameRoomTest {
         FakePeer ada = join(room, "Ada");
         FakePeer bo = join(room, "Bo");
         ada.next(Protocol.START);
-        room.left(bo);
+        room.left(bo, false);
         assertEquals(1, ada.next(Protocol.REPLACED).intField(0));
         assertEquals(SeatKind.COMPUTER, room.summary().seats().get(1).kind());
 
@@ -256,9 +256,122 @@ class GameRoomTest {
         GameRoom room = room(GameMode.CLASSIC, NewGame.Seat.person(), NewGame.Seat.computerPlayer(Difficulty.EASY));
         FakePeer ada = join(room, "Ada");
         ada.next(Protocol.START);
-        room.left(ada);
+        room.left(ada, true);
         assertTrue(room.isClosed());
         assertTrue(room.expire(clock.instant(), TIMEOUTS));
+    }
+
+    // ------------------------------------------------------------------ rejoining
+
+    private static final String ADA_FIRST = TurnCodec.encode(Turn.of(new TakeGems(
+            TokenSet.ofEach(List.of(Gem.WHITE, Gem.BLUE, Gem.RED)))));
+    private static final String ADA_SECOND = TurnCodec.encode(Turn.of(new TakeGems(
+            TokenSet.ofEach(List.of(Gem.GREEN, Gem.BLACK, Gem.WHITE)))));
+    private static final String BO_MOVE = TurnCodec.encode(Turn.of(new TakeGems(
+            TokenSet.ofEach(List.of(Gem.BLUE, Gem.RED, Gem.GREEN)))));
+
+    private static FakePeer rejoin(GameRoom room, String token) {
+        FakePeer peer = new FakePeer();
+        room.received(peer, Protocol.line(Protocol.REJOIN, Protocol.VERSION, token));
+        return peer;
+    }
+
+    @Test
+    void aPlayerWhoseConnectionDropsTakesTheirSeatBackFromTheComputer() throws Exception {
+        GameRoom room = room(GameMode.CLASSIC, NewGame.Seat.person(), NewGame.Seat.person());
+        FakePeer ada = join(room, "Ada");
+        FakePeer bo = join(room, "Bo");
+        String token = bo.next(Protocol.WELCOME).field(1);
+        assertTrue(token.length() >= 22, "a secret no one can guess: " + token);
+        ada.next(Protocol.START);
+
+        room.received(ada, Protocol.line(Protocol.TURN, ADA_FIRST));
+        room.left(bo, false);
+        assertEquals(1, ada.next(Protocol.REPLACED).intField(0)); // skips Ada's own move, sent before it
+        assertEquals("1", ada.next(Protocol.TURN).field(0), "the computer plays Bo's seat meanwhile");
+
+        FakePeer back = rejoin(room, token);
+        assertEquals(1, ada.next(Protocol.RETURNED).intField(0), "the others hear Bo is back");
+        Protocol.Message resume = back.next(Protocol.RESUME);
+        assertEquals(2, resume.intField(0), "the game so far: two moves");
+        assertEquals(1, resume.intField(2), "Bo's own seat");
+        assertEquals(GameMode.CLASSIC, Protocol.decodeMode(resume.field(3)));
+        assertEquals(List.of("Ada:HUMAN", "Bo:HUMAN"), resume.fields().subList(4, 6));
+        assertEquals(List.of("0", "1"), List.of(back.next(Protocol.TURN).field(0), back.next(Protocol.TURN).field(0)),
+                "each move with the seat that played it");
+        assertEquals(": Bo is back and plays again.", chat(back.next(Protocol.CHAT)));
+        assertEquals(SeatKind.PERSON, room.summary().seats().get(1).kind());
+
+        room.received(ada, Protocol.line(Protocol.TURN, ADA_SECOND));
+        assertEquals("0", ada.next(Protocol.TURN).field(0));
+        Thread.sleep(300); // the computer, with no delay, would have moved by now
+        assertFalse(ada.received(Protocol.TURN), "the computer no longer plays Bo's seat");
+        room.received(back, Protocol.line(Protocol.TURN, BO_MOVE));
+        assertEquals("1", ada.next(Protocol.TURN).field(0), "Bo plays again");
+        assertFalse(back.received(Protocol.DENIED));
+    }
+
+    @Test
+    void whenNobodyElseIsConnectedTheGameWaitsForThePlayer() throws Exception {
+        GameRoom room = room(GameMode.CLASSIC, NewGame.Seat.person(), NewGame.Seat.computerPlayer(Difficulty.EASY));
+        FakePeer ada = join(room, "Ada");
+        String token = ada.next(Protocol.WELCOME).field(1);
+        ada.next(Protocol.START);
+        room.left(ada, false);
+        assertFalse(room.isClosed(), "a dropped connection does not end the game");
+        assertEquals(SeatKind.PERSON, room.summary().seats().getFirst().kind(), "no computer takes the seat");
+
+        FakePeer back = rejoin(room, token);
+        assertEquals(0, back.next(Protocol.RESUME).intField(0), "nothing was played meanwhile");
+        room.received(back, Protocol.line(Protocol.TURN, ADA_FIRST));
+        assertEquals("0", back.next(Protocol.TURN).field(0));
+        assertEquals("1", back.next(Protocol.TURN).field(0), "and the computer answers");
+        assertFalse(back.received(Protocol.DENIED));
+
+        clock.advance(TIMEOUTS.idle().plusMinutes(1));
+        room.left(back, false);
+        assertTrue(room.expire(clock.instant(), TIMEOUTS), "a game nobody comes back to ends when idle");
+    }
+
+    @Test
+    void aNewConnectionTakesTheSeatFromOneTheNetworkSilentlyDropped() throws Exception {
+        GameRoom room = room(GameMode.CLASSIC, NewGame.Seat.person(), NewGame.Seat.person());
+        FakePeer ada = join(room, "Ada");
+        FakePeer bo = join(room, "Bo");
+        String token = bo.next(Protocol.WELCOME).field(1);
+        ada.next(Protocol.START);
+
+        FakePeer again = rejoin(room, token);
+        again.next(Protocol.RESUME);
+        assertEquals("You rejoined the game from another connection.", bo.closedBecause);
+        room.left(bo, false); // the old connection's close arrives later and changes nothing
+        assertEquals(SeatKind.PERSON, room.summary().seats().get(1).kind());
+        assertFalse(ada.received(Protocol.REPLACED) || ada.received(Protocol.RETURNED), "no one noticed a thing");
+        assertEquals(2, room.people());
+    }
+
+    @Test
+    void onlyTheRightTokenInARunningGameTakesASeatBack() throws Exception {
+        GameRoom room = room(GameMode.CLASSIC, NewGame.Seat.person(), NewGame.Seat.person());
+        FakePeer ada = join(room, "Ada");
+        String token = ada.next(Protocol.WELCOME).field(1);
+
+        FakePeer early = rejoin(room, token);
+        assertEquals("The game has not started yet: join it again.",
+                Protocol.decodeText(early.next(Protocol.REJECT).field(0)));
+
+        join(room, "Bo");
+        ada.next(Protocol.START);
+        FakePeer stranger = rejoin(room, "AAAAAAAAAAAAAAAAAAAAAAAA");
+        assertEquals("There is no seat in this game for you to take back.",
+                Protocol.decodeText(stranger.next(Protocol.REJECT).field(0)));
+        FakePeer old = new FakePeer();
+        room.received(old, Protocol.line(Protocol.REJOIN, "LAPIDARY-3", token));
+        assertTrue(Protocol.decodeText(old.next(Protocol.REJECT).field(0)).contains(Protocol.VERSION));
+
+        room.close("Done.");
+        FakePeer late = rejoin(room, token);
+        assertEquals("The game has ended.", Protocol.decodeText(late.next(Protocol.REJECT).field(0)));
     }
 
     @Test

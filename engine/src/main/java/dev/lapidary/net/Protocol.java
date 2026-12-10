@@ -21,16 +21,21 @@ import java.util.List;
  *
  * <pre>
  * client -> host   HELLO &lt;version&gt; &lt;name&gt;
+ *                  REJOIN &lt;version&gt; &lt;token&gt;     instead of HELLO: takes back a seat in a running online game
  *                  TURN &lt;move&gt;
  *                  CHAT &lt;text&gt;
- * host -> client   WELCOME &lt;seat&gt;
+ * host -> client   WELCOME &lt;seat&gt; [&lt;token&gt;]     an online server adds the token REJOIN needs
  *                  REJECT &lt;reason&gt;
  *                  LOBBY &lt;mode&gt; &lt;name:kind&gt;...  kind is HOST, REMOTE, AI or OPEN
  *                  START &lt;seed&gt; &lt;yourSeat&gt; &lt;mode&gt; &lt;name:kind&gt;...  kind is HUMAN or AI-&lt;difficulty&gt;
+ *                  RESUME &lt;moves&gt; &lt;seed&gt; &lt;yourSeat&gt; &lt;mode&gt; &lt;name:kind&gt;...
+ *                                                 answers REJOIN like START; the next &lt;moves&gt; TURN
+ *                                                 lines are the game so far
  *                  TURN &lt;seat&gt; &lt;move&gt;
  *                  DENIED &lt;reason&gt;              your TURN was illegal
  *                  CHAT &lt;from&gt; &lt;text&gt;           from is empty for system notices
  *                  REPLACED &lt;seat&gt;               a computer player took over the seat
+ *                  RETURNED &lt;seat&gt;               the seat's player is back; the computer stops
  *                  END &lt;reason&gt;                  the host closed the game
  * </pre>
  *
@@ -40,22 +45,28 @@ import java.util.List;
  */
 public final class Protocol {
 
-    /** Version 3 added computer players' difficulty to START; 2 added the game mode. */
-    public static final String VERSION = "LAPIDARY-3";
+    /**
+     * Version 4 added rejoining online games; 3 added computer players' difficulty to START; 2
+     * added the game mode.
+     */
+    public static final String VERSION = "LAPIDARY-4";
     public static final int DEFAULT_PORT = 47810;
     public static final int DISCOVERY_PORT = 47811;
     /** Longest line either side accepts; protects against a misbehaving peer. */
     public static final int MAX_LINE = 4096;
 
     public static final String HELLO = "HELLO";
+    public static final String REJOIN = "REJOIN";
     public static final String WELCOME = "WELCOME";
     public static final String REJECT = "REJECT";
     public static final String LOBBY = "LOBBY";
     public static final String START = "START";
+    public static final String RESUME = "RESUME";
     public static final String TURN = "TURN";
     public static final String DENIED = "DENIED";
     public static final String CHAT = "CHAT";
     public static final String REPLACED = "REPLACED";
+    public static final String RETURNED = "RETURNED";
     public static final String END = "END";
 
     private Protocol() {

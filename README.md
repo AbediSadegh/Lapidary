@@ -134,7 +134,9 @@ The HTTP API, used by the game and open to other tools (errors are RFC 9457 prob
 | `GET /actuator/health` | Health check for load balancers and container platforms |
 
 Games are played over a WebSocket at `/play/{code}`, one protocol line per text message: the same
-protocol as LAN games.
+protocol as LAN games, plus rejoining: each person gets a secret token on joining, and a
+connection that opens with `REJOIN` and that token takes the seat back and receives the game so
+far.
 
 ## Test
 
@@ -176,7 +178,10 @@ A pull request that changes how releases are built runs the same jobs without pu
 - **Play online**: enter a server's address to see its public games. Join one, join a friend's
   private game with its six-letter code, or create one: choose the game, and for each seat a person
   online or a computer player, and whether it is listed publicly. A game starts as soon as every
-  seat for a person is taken. If someone leaves mid-game, a computer player takes over their seat.
+  seat for a person is taken. If someone's connection drops mid-game, a computer player plays their
+  seat while the others play on (if no one else is connected, the game waits for them instead).
+  The game offers to **Rejoin**, which takes the seat back and carries on from the current position;
+  after a crash or restart, *Play online* offers *Rejoin your game* once you connect to that server.
 - **Resume your game**: games on this computer are saved after every move. Leave one, or close
   the program, and the menu offers to resume it exactly where it was. Starting a new game asks
   before replacing it; finished games are removed.
@@ -264,3 +269,5 @@ Start Java with `-Dlapidary.home=<folder>` to keep it elsewhere, for example on 
 Network play, on the LAN and online, is lockstep: the host sends the game mode and shuffle seed once and then every accepted move;
 each machine replays the turns with the same rules engine, so states cannot drift. The host
 validates every turn, and if a network player leaves mid-game a computer player takes over the seat.
+On an online server the player can come back: the server replays the moves so far to them and the
+computer hands the seat back.

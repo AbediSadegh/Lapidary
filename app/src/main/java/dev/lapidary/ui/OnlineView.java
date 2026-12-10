@@ -34,8 +34,9 @@ import java.util.function.Consumer;
 
 /**
  * Plays on an online server: connect to it, pick a game from its list, join one by its code or
- * create one, then wait in its lobby until it starts. Server calls run on virtual threads; their
- * results come back on the JavaFX thread.
+ * create one, then wait in its lobby until it starts. A player whose connection was lost takes their
+ * seat back here too. Server calls run on virtual threads; their results come back on the JavaFX
+ * thread.
  */
 final class OnlineView {
 
@@ -51,6 +52,7 @@ final class OnlineView {
     private final TextField code = new TextField();
     private final Button joinCode = new Button("Join with code");
     private final Button create = new Button("Create a game…");
+    private final Button rejoinLast = new Button();
     private final Label roomTitle = new Label();
     private final Label roomStatus = new Label();
     private final LobbyPanel lobby = new LobbyPanel();
@@ -66,7 +68,24 @@ final class OnlineView {
         this.app = app;
     }
 
+    /** The screen, connecting to the last server used. */
     Parent view() {
+        Parent root = build();
+        showBrowser();
+        if (!address.getText().isBlank()) {
+            connect();
+        }
+        return root;
+    }
+
+    /** The screen, taking back the player's seat in a game whose connection was lost. */
+    Parent rejoinView(OnlineClient server, String gameCode, String token) {
+        Parent root = build();
+        rejoin(server, gameCode, token);
+        return root;
+    }
+
+    private Parent build() {
         card.getStyleClass().add("menu-card");
         card.setPadding(new Insets(30, 40, 30, 40));
         card.setMaxSize(760, Region.USE_PREF_SIZE);
@@ -104,13 +123,12 @@ final class OnlineView {
         code.setOnAction(e -> joinGame(code.getText()));
         joinCode.setOnAction(e -> joinGame(code.getText()));
         create.setOnAction(e -> createGame());
+        rejoinLast.getStyleClass().add("primary");
+        rejoinLast.managedProperty().bind(rejoinLast.visibleProperty());
+        rejoinLast.setVisible(false);
 
         refresher.setCycleCount(Timeline.INDEFINITE);
         app.setCleanup(this::leaveAll);
-        showBrowser();
-        if (!address.getText().isBlank()) {
-            connect();
-        }
         return root;
     }
 
@@ -125,7 +143,7 @@ final class OnlineView {
         gamesLabel.getStyleClass().add("field-label");
         Region grow = new Region();
         HBox.setHgrow(grow, Priority.ALWAYS);
-        HBox gameButtons = new HBox(10, join, create, grow, code, joinCode);
+        HBox gameButtons = new HBox(10, join, create, rejoinLast, grow, code, joinCode);
         gameButtons.setAlignment(Pos.CENTER_LEFT);
         Button back = new Button("Back");
         back.setOnAction(e -> app.showMenu());
@@ -153,6 +171,7 @@ final class OnlineView {
         online = null;
         refresher.stop();
         games.getItems().clear();
+        rejoinLast.setVisible(false);
         updateButtons();
         connect.setDisable(true);
         status.setText("Connecting to " + server + "…");
@@ -166,10 +185,30 @@ final class OnlineView {
             refresh();
             refresher.play();
             updateButtons();
+            offerRejoin(candidate);
         }, problem -> {
             connect.setDisable(false);
             status.setText(problem);
         });
+    }
+
+    /**
+     * If the player sat in a game on this server that is still going, for example before the game
+     * crashed or was closed, offers to take the seat back.
+     */
+    private void offerRejoin(OnlineClient server) {
+        Optional<LapidaryApp.OnlineSeat> seat = app.lastOnlineSeat()
+                .filter(s -> s.server().equals(server.address().toString()));
+        if (seat.isEmpty()) {
+            return;
+        }
+        call(() -> server.game(seat.get().code()), game -> {
+            if (server == online && game.status() == GameSummary.Status.PLAYING) {
+                rejoinLast.setText("Rejoin your game " + game.code());
+                rejoinLast.setOnAction(e -> rejoin(server, game.code(), seat.get().token()));
+                rejoinLast.setVisible(true);
+            }
+        }, problem -> { }); // the game is gone, or the server busy: nothing to offer
     }
 
     private void refresh() {
@@ -233,7 +272,7 @@ final class OnlineView {
         refresher.stop();
         leaveGame();
         showRoom(normalised, server);
-        Room room = new Room();
+        Room room = new Room(server, normalised, false);
         current = room;
         String name = app.playerName();
         call(() -> server.join(normalised, name, room), room::connected, problem -> {
@@ -241,6 +280,27 @@ final class OnlineView {
                 current = null;
                 showBrowser();
                 status.setText(problem);
+            }
+        });
+    }
+
+    /** Takes back the player's seat in a running game, with the token the server gave on joining. */
+    private void rejoin(OnlineClient server, String gameCode, String token) {
+        online = server;
+        address.setText(server.address().toString());
+        refresher.stop();
+        leaveGame();
+        showRoom(gameCode, server);
+        roomStatus.setText("Rejoining the game…");
+        Room room = new Room(server, gameCode, true);
+        current = room;
+        call(() -> server.rejoin(gameCode, token, room), room::connected, problem -> {
+            if (current == room) {
+                current = null;
+                showBrowser();
+                status.setText("Could not rejoin: " + problem);
+                refresh();
+                refresher.play();
             }
         });
     }
@@ -283,13 +343,22 @@ final class OnlineView {
     }
 
     /**
-     * One attempt to join a game. Its events arrive on the network thread and are acted on, on the
-     * JavaFX thread, only while it is still the current attempt.
+     * One attempt to join or rejoin a game. Its events arrive on the network thread and are acted
+     * on, on the JavaFX thread, only while it is still the current attempt.
      */
     private final class Room implements NetworkClient.Listener {
+        private final OnlineClient server;
+        private final String gameCode;
+        private final boolean rejoining;
         /** Set once connected; read on any thread. */
         private volatile NetworkClient client;
         private volatile boolean left;
+
+        Room(OnlineClient server, String gameCode, boolean rejoining) {
+            this.server = server;
+            this.gameCode = gameCode;
+            this.rejoining = rejoining;
+        }
 
         /** On the JavaFX thread, once the connection is open. */
         void connected(NetworkClient joined) {
@@ -339,9 +408,13 @@ final class OnlineView {
         public void rejected(String reason) {
             onFx(() -> {
                 current = null;
+                if (rejoining) {
+                    app.forgetLastOnlineSeat(); // the seat is no longer there to take back
+                }
                 showBrowser();
-                status.setText("Could not join: " + reason);
+                status.setText((rejoining ? "Could not rejoin: " : "Could not join: ") + reason);
                 refresh();
+                refresher.play();
             });
         }
 
@@ -349,6 +422,7 @@ final class OnlineView {
         public void started(ClientSession<?, ?> session) {
             // Subscribe on this network thread, before the next message is read.
             FxSessionBridge<?, ?> bridge = LapidaryApp.bridge(session);
+            Optional<String> token = session.rejoinToken();
             Platform.runLater(() -> {
                 if (current != this) {
                     session.close(); // the player left just as the game began
@@ -357,7 +431,13 @@ final class OnlineView {
                 current = null; // the game screen owns the connection now
                 refresher.stop();
                 app.setCleanup(() -> { });
-                app.showGame(bridge, session::close, null);
+                Runnable rejoin = null;
+                if (token.isPresent()) {
+                    String secret = token.get();
+                    app.setLastOnlineSeat(new LapidaryApp.OnlineSeat(server.address().toString(), gameCode, secret));
+                    rejoin = () -> app.rejoinOnline(server, gameCode, secret);
+                }
+                app.showGame(bridge, session::close, null, rejoin);
             });
         }
 

@@ -10,6 +10,7 @@ import dev.lapidary.session.SessionListener;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -155,6 +156,26 @@ public final class ClientSession<S, M> implements GameSession<S, M> {
         seats.set(seat, Seat.ai(seats.get(seat).name(), Difficulty.NORMAL));
         List<Seat> snapshot = List.copyOf(seats);
         listeners.forEach(l -> l.seatsChanged(snapshot));
+    }
+
+    /** The seat's player is back, so a person plays it again; the host says so for other seats only. */
+    synchronized void receiveReturned(int seat) {
+        if (seat < 0 || seat >= seats.size()) {
+            throw new ProtocolException("Invalid seat " + seat);
+        }
+        if (seat != mySeat) {
+            seats.set(seat, Seat.remote(seats.get(seat).name()));
+        }
+        List<Seat> snapshot = List.copyOf(seats);
+        listeners.forEach(l -> l.seatsChanged(snapshot));
+    }
+
+    /**
+     * The secret an online server gave this player, with which a lost connection can take the seat
+     * back; none in LAN games.
+     */
+    public Optional<String> rejoinToken() {
+        return client.rejoinToken();
     }
 
     void receiveChat(String from, String text) {

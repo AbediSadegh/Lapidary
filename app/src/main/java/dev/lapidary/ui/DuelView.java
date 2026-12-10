@@ -101,6 +101,8 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
     private final GameSession<DuelState, DuelMove> session;
     private final Runnable onLeave;
     private final GameView.Rematch rematch;
+    /** Takes the seat back after the connection to an online game is lost; null for other games. */
+    private final Runnable rejoin;
 
     private final StackPane root = new StackPane();
     private final DuelTable table;
@@ -125,12 +127,14 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
     private final ChangeListener<Settings> settingsListener;
     private Node overlay;
 
-    DuelView(LapidaryApp app, FxSessionBridge<DuelState, DuelMove> bridge, Runnable onLeave, GameView.Rematch rematch) {
+    DuelView(LapidaryApp app, FxSessionBridge<DuelState, DuelMove> bridge, Runnable onLeave, GameView.Rematch rematch,
+             Runnable rejoin) {
         this.app = app;
         this.bridge = bridge;
         this.session = bridge.session();
         this.onLeave = onLeave;
         this.rematch = rematch;
+        this.rejoin = rejoin;
         this.table = new DuelTable(session.state().counterfeiters());
         build();
         bridge.attach(this);
@@ -1394,6 +1398,10 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
         if (left || finished) {
             return;
         }
+        if (rejoin != null) {
+            leaveTo(app.askToRejoin(reason) ? rejoin : app::showMenu);
+            return;
+        }
         Alert alert = new Alert(Alert.AlertType.ERROR, reason, ButtonType.OK);
         alert.initOwner(app.stage());
         alert.setHeaderText("The game was interrupted");
@@ -1535,6 +1543,11 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
     }
 
     void leave() {
+        leaveTo(app::showMenu);
+    }
+
+    /** Stops listening, releases the session and goes on to the next screen. */
+    private void leaveTo(Runnable next) {
         if (left) {
             return;
         }
@@ -1543,6 +1556,6 @@ final class DuelView implements SessionListener<DuelState, DuelMove> {
         effects.stop();
         bridge.detach();
         onLeave.run();
-        app.showMenu();
+        next.run();
     }
 }

@@ -15,6 +15,8 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * Joins a game hosted on the LAN or on an online server; both speak {@link Protocol}. Reports lobby
@@ -23,6 +25,8 @@ import java.util.Objects;
 public final class NetworkClient implements AutoCloseable {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    /** What an online server's rejoin token looks like: URL-safe Base64. */
+    private static final Pattern TOKEN = Pattern.compile("[A-Za-z0-9_-]{16,64}");
 
     /** A lobby seat as the host describes it. */
     public record LobbyEntry(String name, String kind) {
@@ -37,7 +41,8 @@ public final class NetworkClient implements AutoCloseable {
         void rejected(String reason);
 
         /**
-         * The game began. Register session listeners before returning, so no turn is missed.
+         * The game began, or after a rejoin carries on from where it is. Register session listeners
+         * before returning, so no turn is missed.
          */
         void started(ClientSession<?, ?> session);
 
@@ -57,6 +62,9 @@ public final class NetworkClient implements AutoCloseable {
     private volatile ClientSession<?, ?> session;
     private volatile int seat = -1;
     private volatile boolean rejected;
+    private volatile String rejoinToken;
+    /** Moves a rejoined game still has to replay before it is handed to the listener. */
+    private volatile int catchingUp;
 
     private NetworkClient(Listener listener, Transport transport) throws IOException {
         this.listener = Objects.requireNonNull(listener);
@@ -86,18 +94,50 @@ public final class NetworkClient implements AutoCloseable {
      */
     public static NetworkClient connect(HttpClient http, URI uri, String playerName, Listener listener)
             throws IOException {
-        return join(playerName, listener, handler -> WebSocketConnection.open(http, uri, CONNECT_TIMEOUT, handler));
+        return open(Protocol.line(Protocol.HELLO, Protocol.VERSION, Protocol.encodeText(playerName)), null, listener,
+                handler -> WebSocketConnection.open(http, uri, CONNECT_TIMEOUT, handler));
+    }
+
+    /**
+     * Takes back a seat in a running online game after the connection was lost, with the token the
+     * server gave when the player joined. The game arrives on {@link Listener#started}, already up
+     * to date; a refusal on {@link Listener#rejected}.
+     *
+     * @param uri the game's {@code ws:} or {@code wss:} address
+     * @throws IllegalArgumentException if the token is not one a server gives
+     */
+    public static NetworkClient rejoin(HttpClient http, URI uri, String token, Listener listener) throws IOException {
+        if (!TOKEN.matcher(token).matches()) {
+            throw new IllegalArgumentException("That is not a rejoin token.");
+        }
+        return open(Protocol.line(Protocol.REJOIN, Protocol.VERSION, token), token, listener,
+                handler -> WebSocketConnection.open(http, uri, CONNECT_TIMEOUT, handler));
     }
 
     private static NetworkClient join(String playerName, Listener listener, Transport transport) throws IOException {
+        return open(Protocol.line(Protocol.HELLO, Protocol.VERSION, Protocol.encodeText(playerName)), null, listener,
+                transport);
+    }
+
+    private static NetworkClient open(String greeting, String token, Listener listener, Transport transport)
+            throws IOException {
         NetworkClient client = new NetworkClient(listener, transport);
+        client.rejoinToken = token;
         client.connection.start();
-        client.connection.send(Protocol.line(Protocol.HELLO, Protocol.VERSION, Protocol.encodeText(playerName)));
+        client.connection.send(greeting);
         return client;
     }
 
     public int seat() {
         return seat;
+    }
+
+    /**
+     * The secret with which this player can take the seat back after losing the connection, once an
+     * online server has given it; LAN hosts give none.
+     */
+    public Optional<String> rejoinToken() {
+        return Optional.ofNullable(rejoinToken);
     }
 
     void send(String line) {
@@ -121,6 +161,9 @@ public final class NetworkClient implements AutoCloseable {
             switch (m.command()) {
                 case Protocol.WELCOME -> {
                     seat = m.intField(0);
+                    if (m.fields().size() > 1 && TOKEN.matcher(m.field(1)).matches()) {
+                        rejoinToken = m.field(1);
+                    }
                     listener.welcomed(seat);
                 }
                 case Protocol.REJECT -> {
@@ -129,7 +172,8 @@ public final class NetworkClient implements AutoCloseable {
                 }
                 case Protocol.LOBBY -> listener.lobbyChanged(Protocol.decodeMode(m.field(0)),
                         parseLobby(m.fields().subList(1, m.fields().size())));
-                case Protocol.START -> start(m);
+                case Protocol.START -> listener.started(begin(m.fields()));
+                case Protocol.RESUME -> resume(m);
                 case Protocol.CHAT -> {
                     String from = Protocol.decodeText(m.field(0));
                     String text = Protocol.decodeText(m.field(1));
@@ -139,9 +183,10 @@ public final class NetworkClient implements AutoCloseable {
                         listener.chat(from, text);
                     }
                 }
-                case Protocol.TURN -> requireGame(game).receiveTurn(m.intField(0), m.field(1));
+                case Protocol.TURN -> turn(requireGame(game), m);
                 case Protocol.DENIED -> requireGame(game).receiveDenied(Protocol.decodeText(m.field(0)));
                 case Protocol.REPLACED -> requireGame(game).receiveReplaced(m.intField(0));
+                case Protocol.RETURNED -> requireGame(game).receiveReturned(m.intField(0));
                 case Protocol.END -> {
                     String reason = Protocol.decodeText(m.field(0));
                     connection.closeAfterSending(reason);
@@ -150,13 +195,43 @@ public final class NetworkClient implements AutoCloseable {
             }
         }
 
-        private void start(Message m) {
-            long seed = m.longField(0);
-            int mySeat = m.intField(1);
-            GameMode mode = Protocol.decodeMode(m.field(2));
+        /** Rejoined: the game so far follows as TURN lines, replayed before the listener sees it. */
+        private void resume(Message m) {
+            int moves = m.intField(0);
+            if (moves < 0) {
+                throw new ProtocolException("Invalid number of moves " + moves);
+            }
+            ClientSession<?, ?> resumed = begin(m.fields().subList(1, m.fields().size()));
+            catchingUp = moves;
+            if (moves == 0) {
+                listener.started(resumed);
+            }
+        }
+
+        private void turn(ClientSession<?, ?> game, Message m) {
+            game.receiveTurn(m.intField(0), m.field(1));
+            if (catchingUp > 0 && --catchingUp == 0) {
+                listener.started(game);
+            }
+        }
+
+        /** A game from START's fields: seed, this player's seat, mode and every seat. */
+        private ClientSession<?, ?> begin(List<String> fields) {
+            if (fields.size() < 4) {
+                throw new ProtocolException("Missing game details");
+            }
+            long seed;
+            int mySeat;
+            try {
+                seed = Long.parseLong(fields.get(0));
+                mySeat = Integer.parseInt(fields.get(1));
+            } catch (NumberFormatException e) {
+                throw new ProtocolException("Malformed game details");
+            }
+            GameMode mode = Protocol.decodeMode(fields.get(2));
             List<String> names = new ArrayList<>();
             List<Difficulty> computers = new ArrayList<>();
-            for (String field : m.fields().subList(3, m.fields().size())) {
+            for (String field : fields.subList(3, fields.size())) {
                 int colon = field.lastIndexOf(':');
                 if (colon < 0) {
                     throw new ProtocolException("Malformed seat: " + field);
@@ -165,8 +240,9 @@ public final class NetworkClient implements AutoCloseable {
                 computers.add(Protocol.parseSeatKind(field.substring(colon + 1)));
             }
             ClientSession<?, ?> created = create(Rulesets.of(mode), names, computers, seed, mySeat);
+            seat = mySeat;
             session = created;
-            listener.started(created);
+            return created;
         }
 
         private <S, M> ClientSession<S, M> create(Ruleset<S, M> ruleset, List<String> names,
@@ -184,10 +260,10 @@ public final class NetworkClient implements AutoCloseable {
         @Override
         public void closed(Connection c, String reason) {
             ClientSession<?, ?> game = session;
-            if (game != null) {
+            if (game != null && catchingUp == 0) {
                 game.receiveDisconnect(reason);
             } else if (!rejected) {
-                listener.disconnected(reason);
+                listener.disconnected(reason); // no game yet, or lost while catching up
             }
         }
     }
